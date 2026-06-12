@@ -99,7 +99,6 @@
       return false;
     }
   }
-  window.AmigaKiCanvasRelay.jumpToRefdes = jumpToRefdes;
 
   /**
    * KiCanvas hands us `{item, previous}` where item is a Footprint or net

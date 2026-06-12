@@ -11,9 +11,24 @@
     background: #111; color: #ddd;
     font: 14px/1.45 system-ui, -apple-system, sans-serif;
     display: grid;
-    grid-template-rows: auto 1fr;
+    grid-template-rows: auto auto 1fr;
     grid-template-columns: 1fr 360px;
-    grid-template-areas: "header header" "viewer sidebar";
+    grid-template-areas: "header header" "sourceband sourceband" "viewer sidebar";
+  }
+  .source-banner {
+    grid-area: sourceband;
+    display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap;
+    padding: 6px 16px; background: #161616;
+    border-bottom: 1px solid #2a2a2a;
+    font-size: 11px; color: #888;
+  }
+  .source-banner b { color: #ccc; font-weight: 600; }
+  .source-banner .src-key { color: #777; text-transform: uppercase; letter-spacing: 0.06em; font-size: 10px; }
+  .source-banner code { color: #9df; background: #0f1820; padding: 0 5px; border-radius: 3px; font-family: ui-monospace, Menlo, monospace; }
+  .source-banner .tier {
+    display: inline-block; padding: 1px 7px; border-radius: 99px;
+    font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
+    background: #143352; color: #6cf;
   }
   header {
     grid-area: header;
@@ -83,6 +98,12 @@
   </div>
 </header>
 
+<div class="source-banner" id="source-banner">
+  <span class="src-key">Source</span>
+  <span class="tier">svg fallback</span>
+  <span id="src-text">resolving sheet source…</span>
+</div>
+
 <div id="viewer-pane">
   <div id="svg-host"></div>
   <div id="zoom-readout">— %</div>
@@ -119,6 +140,35 @@
     a.href = `./board-svg.html?board=${encodeURIComponent(board)}&view=top`;
     a.textContent = `← ${board}`;
   }
+
+  // ---- source banner ------------------------------------------------------
+  (async function loadSourceBanner() {
+    const esc = (s) => String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'})[c]);
+    const sheetFile = svgPath ? svgPath.split('/').pop() : '(no svg)';
+    const sheetDir  = svgPath ? svgPath.split('/').slice(0, -1).join('/') : '';
+    let originText = '';
+    if (board) {
+      try {
+        const r = await fetch(`/api/board-source/${encodeURIComponent(board)}`);
+        if (r.ok) {
+          const d = await r.json();
+          // Find the matching .kicad_sch source for this sheet (the SVG was rendered from it).
+          const stem = sheetFile.replace(/\.svg$/, '');
+          const sch  = (d.schs || []).find(s => s.name === `${stem}.kicad_sch` || s.name === `${stem}.sch`);
+          originText = `<b>${esc(d.label || board)}</b> · `
+                     + `<code>${esc(sheetFile)}</code>`
+                     + (sch ? ` · rendered from <code>${esc(sch.name)}</code> (${esc(sch.format_label)})` : '')
+                     + ` · renderer <code>kicad-cli sch export svg</code>`
+                     + (d.origin ? ` · ${esc(d.origin)}` : '');
+        }
+      } catch (e) {/* fall through */}
+    }
+    if (!originText) {
+      originText = `<code>${esc(sheetFile)}</code> · rendered to SVG by <code>kicad-cli</code>`
+                 + (sheetDir ? ` · cache <code>${esc(sheetDir)}</code>` : '');
+    }
+    document.getElementById('src-text').innerHTML = originText;
+  })();
 
   // ---- pan / zoom ---------------------------------------------------------
   const pane = document.getElementById('viewer-pane');

@@ -48,6 +48,35 @@ def kicanvas_compatible(version: int | None) -> bool:
             and KICANVAS_MIN_VERSION <= version < KICANVAS_MAX_VERSION)
 
 
+# Human-readable description of a KiCad file's format, used by the UI to
+# explain *why* a board is interactive / SVG-fallback / unrenderable.
+def format_label(version) -> str:
+    """Map a version stamp to "KiCad N sexpr" / "KiCad 5 legacy" / "unknown"."""
+    if version == "legacy":
+        return "KiCad 5 legacy .sch (no sexpr version)"
+    if version is None:
+        return "unknown / unsupported"
+    # Approximate generation boundaries based on KiCad release history.
+    if version < 20211014:
+        return f"KiCad 5 sexpr (version {version})"
+    if version < 20230101:
+        return f"KiCad 6 sexpr (version {version})"
+    if version < 20240101:
+        return f"KiCad 7 sexpr (version {version})"
+    if version < 20250000:
+        return f"KiCad 8 sexpr (version {version})"
+    return f"KiCad 9 nightly (version {version})"
+
+
+def renderer_for(version) -> str:
+    """Pick which renderer will handle this file in the viewer."""
+    if isinstance(version, int) and kicanvas_compatible(version):
+        return "kicanvas-webgl"
+    if version == "legacy" or isinstance(version, int):
+        return "kicad-cli-svg"
+    return "none"
+
+
 def board_dirs() -> list[Path]:
     """Return immediate subdirectories of kicad/ that look like board repos."""
     out = []
@@ -91,7 +120,9 @@ def main() -> int:
                 "name":              p.name,
                 "version":           v,
                 "kicanvas":          kicanvas_compatible(v),
-                "kicad_cli_svg":     v is not None,   # any sexpr is renderable
+                "kicad_cli_svg":     v is not None,
+                "format_label":      format_label(v),
+                "renderer":          renderer_for(v),
             })
 
         sch_records = []
@@ -103,6 +134,8 @@ def main() -> int:
                 "version":           v,
                 "kicanvas":          kicanvas_compatible(v),
                 "kicad_cli_svg":     v is not None,
+                "format_label":      format_label(v),
+                "renderer":          renderer_for(v),
             })
         for p in legacy_schs:
             sch_records.append({
@@ -111,6 +144,8 @@ def main() -> int:
                 "version":           "legacy",
                 "kicanvas":          False,
                 "kicad_cli_svg":     True,            # KiCad 9 cli can read legacy .sch
+                "format_label":      format_label("legacy"),
+                "renderer":          renderer_for("legacy"),
             })
 
         boards.append({

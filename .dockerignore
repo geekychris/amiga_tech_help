@@ -1,0 +1,27 @@
+# Keep the image small: large/regenerable trees live on host bind-mounts.
+raw/
+processed/
+logs/
+viewer/vendor/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.git/
+.idea/
+.vscode/
+.DS_Store
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+
+# kicad/ holds cloned upstream board sources (gitignored). The two helper
+# scripts live there too and must stay in the image — they get re-deployed
+# into the bind-mounted /app/kicad on first install.
+kicad/*
+!kicad/_inventory.py
+!kicad/_build_svg_cache.py
+!kicad/.gitkeep

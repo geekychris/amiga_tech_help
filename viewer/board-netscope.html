@@ -1,0 +1,962 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Board viewer (NetScope mirror)</title>
+<link rel="stylesheet" href="./ask-tab.css">
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: #111; color: #ddd;
+    font: 14px/1.45 system-ui, -apple-system, sans-serif;
+    display: grid;
+    grid-template-rows: auto auto auto 1fr;
+    grid-template-columns: 1fr 420px;
+    grid-template-areas: "header header" "sourceband sourceband" "controls controls" "viewer sidebar";
+  }
+  header {
+    grid-area: header;
+    padding: 8px 16px; border-bottom: 1px solid #333;
+    display: flex; align-items: baseline; gap: 12px;
+  }
+  header a { color: #6cf; font-size: 13px; text-decoration: none; }
+  header h1 { font-size: 14px; margin: 0; font-weight: 600; }
+  header .meta { color: #888; font-size: 12px; }
+  header .tag {
+    margin-left: auto; font-size: 11px;
+    background: #143; color: #6f9; padding: 2px 8px; border-radius: 99px;
+  }
+
+  .source-banner {
+    grid-area: sourceband;
+    display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap;
+    padding: 6px 16px; background: #161616;
+    border-bottom: 1px solid #2a2a2a;
+    font-size: 11px; color: #888;
+  }
+  .source-banner b { color: #ccc; font-weight: 600; }
+  .source-banner .src-key { color: #777; text-transform: uppercase; letter-spacing: 0.06em; font-size: 10px; }
+  .source-banner code { color: #9df; background: #0f1820; padding: 0 5px; border-radius: 3px; font-family: ui-monospace, Menlo, monospace; }
+  .source-banner .tier {
+    display: inline-block; padding: 1px 7px; border-radius: 99px;
+    font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
+    background: #143; color: #6f9;
+  }
+
+  #controls {
+    grid-area: controls; padding: 8px 16px; border-bottom: 1px solid #333;
+    display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+  }
+  #controls .lbl { color:#888; font-size:11px; text-transform:uppercase; letter-spacing:0.06em; margin-right:4px; }
+  #controls button {
+    background: #222; color: #ddd; border: 1px solid #333;
+    border-radius: 4px; padding: 4px 10px; font-size: 12px; cursor: pointer;
+  }
+  #controls button.active { background: #243; color: #6f9; border-color: #353; }
+  #controls .layer-chip { font-family: ui-monospace, Menlo, monospace; font-size: 11px; padding: 3px 9px; }
+  #controls .layer-chip[data-layer="TOP"].active { background: #2a1818; color: #f99; border-color: #4a2a2a; }
+  #controls .layer-chip[data-layer="BOT"].active { background: #18182a; color: #99f; border-color: #2a2a4a; }
+  #controls .layer-chip[data-layer="SST"].active { background: #1a1a1a; color: #fff; border-color: #444; }
+  #controls .layer-chip[data-layer="SMT"].active,
+  #controls .layer-chip[data-layer="SMB"].active { background: #182a18; color: #9f9; border-color: #2a4a2a; }
+  #controls .layer-chip[data-layer="DRL"].active { background: #2a2a18; color: #ff9; border-color: #4a4a2a; }
+  #controls .grow { flex: 1; }
+
+  #viewer-pane {
+    grid-area: viewer; background: #0d0d0d; overflow: hidden; min-width: 0;
+    position: relative; cursor: grab;
+  }
+  #viewer-pane.dragging { cursor: grabbing; }
+  #board-canvas { position: absolute; left: 0; top: 0; display: block; }
+  .zoom-readout {
+    position: absolute; right: 12px; bottom: 12px;
+    background: rgba(0,0,0,0.6); color:#ccc; font-size:11px;
+    padding: 4px 8px; border-radius: 4px; font-family: ui-monospace, Menlo, monospace;
+    pointer-events: none;
+  }
+  .hover-readout {
+    position: absolute; left: 12px; bottom: 12px;
+    background: rgba(0,0,0,0.7); color:#ddd; font-size:11px;
+    padding: 4px 10px; border-radius: 4px; font-family: ui-monospace, Menlo, monospace;
+    pointer-events: none; min-width: 100px;
+  }
+  .hover-readout .rd { color: #6cf; font-weight: 600; }
+  .hover-readout .nm { color: #fc6; }
+
+  #sidebar {
+    grid-area: sidebar; border-left: 1px solid #333;
+    padding: 16px; overflow-y: auto;
+  }
+  #sidebar h2 {
+    font-size: 11px; margin: 0 0 8px; color: #888; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.06em;
+  }
+  #sidebar h2:not(:first-child) { margin-top: 22px; }
+  .lookup-form { display: flex; gap: 6px; align-items: center; }
+  .lookup-form input {
+    flex: 1; background: #222; color: #ddd; border: 1px solid #333;
+    border-radius: 4px; padding: 6px 8px; font: 13px ui-monospace, Menlo, monospace;
+  }
+  .lookup-form button {
+    background: #243; color: #6f9; border: 1px solid #353;
+    border-radius: 4px; padding: 6px 10px; font-size: 12px; cursor: pointer;
+  }
+  .placeholder { color: #555; font-size: 12px; font-style: italic; }
+  .hit { background: #1a1a1a; border: 1px solid #2a2a2a; border-radius: 5px; padding: 10px; margin-bottom: 8px; }
+  .hit .ti { font-weight: 600; font-size: 13px; }
+  .hit .h  { font-size: 11px; color: #888; margin: 2px 0 6px; }
+  .hit .meta { font-size: 11px; color: #777; margin-top: 6px; display:flex; gap:10px; }
+  .hit a { color: #6cf; text-decoration: none; }
+  .hit-pills { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+  .validation { display:inline-block; padding:1px 6px; border-radius:99px; font-size:10px; }
+  .v-ok { background:#142; color:#6f9; } .v-bad { background:#322; color:#fa8; }
+  .chip-action-card {
+    display: flex; align-items: center; gap: 12px; width: 100%;
+    padding: 12px 14px;
+    background: linear-gradient(135deg, #2a2510 0%, #1a2a3a 100%);
+    border: 1px solid #4a3a2f; border-radius: 6px;
+    color: #ddd; font: inherit; text-align: left; text-decoration: none;
+    cursor: pointer; transition: all 0.15s;
+  }
+  .chip-action-card:hover { border-color: #fc6;
+    background: linear-gradient(135deg, #3a3014 0%, #234 100%); }
+  .chip-action-card strong { color: #cdd; }
+</style>
+</head>
+<body>
+
+<header>
+  <a href="./index.html">← Boards</a>
+  <h1 id="title">NetScope mirror</h1>
+  <span class="meta" id="meta"></span>
+  <span class="tag">interactive · NetScope/amigapcb mirror</span>
+</header>
+
+<div class="source-banner" id="source-banner">
+  <span class="src-key">Source</span>
+  <span class="tier">interactive raster + parts</span>
+  <span id="src-text">resolving board…</span>
+</div>
+
+<div id="controls">
+  <span class="lbl">View</span>
+  <button data-view="top" class="active" id="view-top">Top</button>
+  <button data-view="bot" id="view-bot">Bottom</button>
+  <span class="lbl" style="margin-left:12px;">Layers</span>
+  <div id="layer-controls"></div>
+  <span class="grow"></span>
+  <button id="dbg-parts" title="Show every part's bounding box and centroid dot so you can verify alignment with the rendered layers">🔧 show all parts</button>
+  <button id="dbg-align" title="Open alignment tool: arrow keys nudge the parts overlay until it matches the rendered board">🎯 align…</button>
+  <button id="zoom-out">−</button>
+  <button id="zoom-reset">fit</button>
+  <button id="zoom-in">+</button>
+</div>
+
+<!-- Alignment panel — hidden by default, toggled by 🎯 align. Lets the user
+     nudge the entire parts overlay (dx, dy) and toggle Y-flip until boxes
+     line up with the rendered silk/copper. Saved per-board in localStorage. -->
+<div id="align-panel" style="display:none; position:fixed; right:436px; top:120px; width:300px;
+     background:#161616; border:1px solid #444; border-radius:6px; padding:12px;
+     box-shadow:0 4px 20px rgba(0,0,0,0.6); z-index:1000; font-size:12px;">
+  <div style="font-size:11px; color:#888; text-transform:uppercase; letter-spacing:0.06em; margin-bottom:8px;">
+    Parts overlay alignment <span id="align-board" style="color:#6cf;"></span>
+  </div>
+  <label style="display:flex; align-items:center; gap:6px; margin-bottom:10px; cursor:pointer;">
+    <input type="checkbox" id="align-flipy"> Flip Y axis
+  </label>
+  <div style="display:grid; grid-template-columns: auto 1fr auto; gap:6px 10px; align-items:center; margin-bottom:10px;">
+    <span style="color:#888;">dX</span>
+    <input type="range" id="align-dx" min="-500" max="500" step="1" value="0" style="width:100%;">
+    <span id="align-dx-v" style="color:#6cf; font-family:ui-monospace,Menlo,monospace; width:50px; text-align:right;">0</span>
+    <span style="color:#888;">dY</span>
+    <input type="range" id="align-dy" min="-500" max="500" step="1" value="0" style="width:100%;">
+    <span id="align-dy-v" style="color:#6cf; font-family:ui-monospace,Menlo,monospace; width:50px; text-align:right;">0</span>
+  </div>
+  <div style="color:#888; font-size:11px; margin-bottom:8px;">
+    Arrow keys nudge ±1px · Shift+arrow nudges ±10px · click the board first to focus.
+  </div>
+  <div style="display:flex; gap:6px; margin-bottom:8px;">
+    <button id="align-reset" style="background:#222; color:#ddd; border:1px solid #333; border-radius:4px; padding:4px 8px; font-size:12px; cursor:pointer;">Reset</button>
+    <button id="align-save" style="background:#243; color:#6f9; border:1px solid #353; border-radius:4px; padding:4px 8px; font-size:12px; cursor:pointer;">Save for this board</button>
+    <button id="align-close" style="margin-left:auto; background:#222; color:#aaa; border:1px solid #333; border-radius:4px; padding:4px 8px; font-size:12px; cursor:pointer;">Close</button>
+  </div>
+  <div id="align-status" style="color:#6f9; font-size:11px; min-height:14px;"></div>
+</div>
+
+<div id="viewer-pane">
+  <canvas id="board-canvas"></canvas>
+  <div class="hover-readout" id="hover-readout"><span class="rd">—</span></div>
+  <div class="zoom-readout" id="zoom-readout">— %</div>
+</div>
+
+<aside id="sidebar">
+  <div class="tabs" style="display:flex; gap:0; border-bottom:1px solid #333; margin-bottom:12px;">
+    <button data-tab="ask" class="active" style="background:transparent;color:#6cf;border:none;padding:8px 14px;cursor:pointer;font-size:13px;border-bottom:2px solid #6cf;">Ask</button>
+    <button data-tab="lookup" style="background:transparent;color:#888;border:none;padding:8px 14px;cursor:pointer;font-size:13px;border-bottom:2px solid transparent;">Lookup</button>
+  </div>
+
+  <div class="tab-pane" id="tab-ask">
+    <h2>Ask the corpus</h2>
+    <form class="lookup-form">
+      <input id="ask-input" placeholder='e.g. "yellow screen on boot" or "no audio"' autocomplete="off">
+      <button type="submit" id="ask-submit">Ask</button>
+    </form>
+  </div>
+
+  <div class="tab-pane" id="tab-lookup" style="display:none;">
+    <h2>Refdes lookup</h2>
+    <form class="lookup-form" onsubmit="event.preventDefault(); doLookup('refdes', document.getElementById('inp-refdes').value)">
+      <input id="inp-refdes" placeholder="e.g. U175" autocomplete="off">
+      <button type="submit">Find</button>
+    </form>
+
+    <h2>Top in corpus</h2>
+    <div id="pills" class="placeholder">loading…</div>
+
+    <h2>Selected</h2>
+    <div id="selected" class="placeholder">click a part on the board or type a refdes.</div>
+
+    <h2>Results</h2>
+    <div id="results" class="placeholder">no query yet.</div>
+  </div>
+</aside>
+
+<script>
+  // ---- URL params ---------------------------------------------------------
+  const params = new URLSearchParams(location.search);
+  const boardId = params.get('board') || 'a4k';   // default to A4000D Rev B
+  document.getElementById('title').textContent = boardId;
+
+  // boardId → our corpus model code (for refdes scope filtering).
+  const BOARD_TO_MODEL = {
+    a500r8a:'A500+', a600r2a:'A600',
+    a1200r1d1:'A1200', a1200r2b:'A1200',
+    a4k:'A4000', a4kr2:'A4000', a4ktr4:'A4000',
+    cd32r3:'CD32', cd32r4:'CD32',
+    a2386:'A2000',     // A2386sx is a bridgeboard — goes in an A2000/A3000
+  };
+  const modelCode = BOARD_TO_MODEL[boardId] || null;
+
+  const NETSCOPE = `/raw/netscope/latest/boards/${boardId}`;
+
+  // ---- helpers ------------------------------------------------------------
+  async function fetchJSON(url) { const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.json(); }
+  const esc = (s) => String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'})[c]);
+
+  // ---- state --------------------------------------------------------------
+  let info = null;                  // pcb-info data
+  let parts = null;                 // parts.json data (dict comp[refdes])
+  let layerData = {};               // {layer_name: {paths, flashes}}
+  let chipToRefdes = {};            // {Paula: 'U400', Lisa: 'U450', ...}
+
+  // Per-board parts→layer alignment, persisted in localStorage so each
+  // user only has to do it once. The amigapcb.org dataset doesn't ship
+  // the relationship between parts.json coords and the layer geometry's
+  // gerber origin, and a few boards seem to have a uniform offset (and/or
+  // a y-axis flip vs the standard canvas-down convention). Keys:
+  //   flipY  — flip parts y vs canvas
+  //   dx     — px offset added to parts x (positive = move right)
+  //   dy     — px offset added to parts y AFTER flip (positive = move down)
+  const CALIB_KEY = `amiga.netscope.calib.${boardId}`;
+  function loadCalib() {
+    try {
+      const v = JSON.parse(localStorage.getItem(CALIB_KEY) || '{}');
+      return { flipY: !!v.flipY, dx: v.dx || 0, dy: v.dy || 0 };
+    } catch (e) { return { flipY: false, dx: 0, dy: 0 }; }
+  }
+  function saveCalib(c) {
+    localStorage.setItem(CALIB_KEY, JSON.stringify(c));
+  }
+  let calib = loadCalib();
+  // back-compat alias so existing references work without changing every call site
+  let flipY = calib.flipY;
+  let view = 'top';                 // 'top' | 'bot'
+  // Default active layer set per view. SST = silkscreen top (white), SMT/SMB
+  // = soldermask (green), DRL = drill (yellow), TOP/BOT = copper. A4000 etc.
+  // also have inner power planes (VCC/GND/OVV/IN1/IN2) and SSB silkscreen bot.
+  let activeLayers = new Set(['TOP', 'SST', 'DRL']);
+  // Filled dynamically from pcb-info.json; this default just lets static
+  // controls render before the fetch completes.
+  let ALL_LAYERS = ['TOP','SMT','SST','BOT','SMB','DRL'];
+
+  // ---- viewport / transform ----------------------------------------------
+  const pane = document.getElementById('viewer-pane');
+  const canvas = document.getElementById('board-canvas');
+  const ctx = canvas.getContext('2d');
+  const readout = document.getElementById('zoom-readout');
+  const hoverReadout = document.getElementById('hover-readout');
+
+  // Native PCB coords come in 1/dpi-inch units. We render at canvas pixel
+  // = pcb-unit * scale. The transform is (scale, tx, ty) → screen px.
+  let scale = 0.25, tx = 0, ty = 0;
+
+  function fitView() {
+    if (!info) return;
+    const w = pane.clientWidth, h = pane.clientHeight;
+    const pad = 24;
+    const dpi = info.dpi || 200;
+    const bw = parseFloat(info.pcb_width)  * dpi;   // board width in native units
+    const bh = parseFloat(info.pcb_height) * dpi;
+    scale = Math.min((w - pad*2) / bw, (h - pad*2) / bh);
+    tx = (w - bw * scale) / 2;
+    ty = (h - bh * scale) / 2;
+    render();
+  }
+  function applyTransform() { render(); }
+
+  function resizeCanvas() {
+    canvas.width  = pane.clientWidth;
+    canvas.height = pane.clientHeight;
+    canvas.style.width  = pane.clientWidth + 'px';
+    canvas.style.height = pane.clientHeight + 'px';
+  }
+
+  pane.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const r = pane.getBoundingClientRect();
+    const mx = e.clientX - r.left, my = e.clientY - r.top;
+    const factor = e.deltaY < 0 ? 1.15 : (1/1.15);
+    const newScale = Math.max(0.02, Math.min(30, scale * factor));
+    tx = mx - (mx - tx) * (newScale / scale);
+    ty = my - (my - ty) * (newScale / scale);
+    scale = newScale;
+    applyTransform();
+  }, { passive: false });
+  let dragging = false, sx=0, sy=0, stx=0, sty=0;
+  pane.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    dragging = true; sx = e.clientX; sy = e.clientY; stx = tx; sty = ty;
+    pane.classList.add('dragging');
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (dragging) { tx = stx + (e.clientX - sx); ty = sty + (e.clientY - sy); applyTransform(); }
+    updateHover(e);
+  });
+  window.addEventListener('mouseup', () => { dragging = false; pane.classList.remove('dragging'); });
+  window.addEventListener('resize', () => { resizeCanvas(); render(); });
+
+  document.getElementById('zoom-in').onclick    = () => { scale *= 1.3; applyTransform(); };
+  document.getElementById('zoom-out').onclick   = () => { scale /= 1.3; applyTransform(); };
+  document.getElementById('zoom-reset').onclick = fitView;
+  document.getElementById('view-top').onclick   = () => setView('top');
+  document.getElementById('view-bot').onclick   = () => setView('bot');
+  document.getElementById('dbg-parts').onclick  = () => {
+    debugShowAllParts = !debugShowAllParts;
+    document.getElementById('dbg-parts').classList.toggle('active', debugShowAllParts);
+    render();
+  };
+
+  // ---- Alignment panel ---------------------------------------------------
+  const alignPanel = document.getElementById('align-panel');
+  document.getElementById('align-board').textContent = boardId;
+  function syncAlignUI() {
+    document.getElementById('align-flipy').checked = !!calib.flipY;
+    document.getElementById('align-dx').value = calib.dx;
+    document.getElementById('align-dy').value = calib.dy;
+    document.getElementById('align-dx-v').textContent = calib.dx;
+    document.getElementById('align-dy-v').textContent = calib.dy;
+  }
+  function applyCalib() {
+    syncAlignUI();
+    buildPartList();
+    // If something was selected, re-pan to keep it centred.
+    if (selectedRefdes) jumpToRefdes(selectedRefdes);
+    else render();
+  }
+  document.getElementById('dbg-align').onclick = () => {
+    const open = alignPanel.style.display === 'none';
+    alignPanel.style.display = open ? 'block' : 'none';
+    document.getElementById('dbg-align').classList.toggle('active', open);
+    if (open) { debugShowAllParts = true; document.getElementById('dbg-parts').classList.add('active'); render(); syncAlignUI(); }
+  };
+  document.getElementById('align-flipy').onchange = (e) => { calib.flipY = e.target.checked; applyCalib(); };
+  document.getElementById('align-dx').oninput     = (e) => { calib.dx = parseInt(e.target.value, 10); applyCalib(); };
+  document.getElementById('align-dy').oninput     = (e) => { calib.dy = parseInt(e.target.value, 10); applyCalib(); };
+  document.getElementById('align-reset').onclick  = () => { calib = { flipY: false, dx: 0, dy: 0 }; applyCalib(); };
+  document.getElementById('align-save').onclick   = () => {
+    saveCalib(calib);
+    const s = document.getElementById('align-status');
+    const snippet = `"${boardId}": { flipY: ${calib.flipY}, dx: ${calib.dx}, dy: ${calib.dy} }`;
+    s.innerHTML = `Saved locally. Paste this to share:<br>`
+                + `<code style="color:#9df; user-select:all; cursor:text;">${snippet}</code>`;
+    console.log('NETSCOPE_CALIB[' + boardId + '] =', JSON.stringify(calib));
+  };
+  document.getElementById('align-close').onclick  = () => {
+    alignPanel.style.display = 'none';
+    document.getElementById('dbg-align').classList.remove('active');
+  };
+  // Arrow-key nudging while align panel is open. Larger steps with Shift.
+  window.addEventListener('keydown', (e) => {
+    if (alignPanel.style.display === 'none') return;
+    if (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') return;
+    const step = e.shiftKey ? 10 : 1;
+    let handled = true;
+    if      (e.key === 'ArrowLeft')  calib.dx -= step;
+    else if (e.key === 'ArrowRight') calib.dx += step;
+    else if (e.key === 'ArrowUp')    calib.dy -= step;
+    else if (e.key === 'ArrowDown')  calib.dy += step;
+    else handled = false;
+    if (handled) { e.preventDefault(); applyCalib(); }
+  });
+
+  function setView(v) {
+    view = v;
+    document.getElementById('view-top').classList.toggle('active', v === 'top');
+    document.getElementById('view-bot').classList.toggle('active', v === 'bot');
+    // Swap defaults: TOP+SST+DRL for top side, BOT+SST+DRL for bottom.
+    activeLayers = new Set([v === 'top' ? 'TOP' : 'BOT', 'SST', 'DRL']);
+    renderLayerControls();
+    render();
+  }
+
+  function renderLayerControls() {
+    const host = document.getElementById('layer-controls');
+    host.innerHTML = '';
+    const TITLES = {
+      TOP:'top copper', BOT:'bottom copper',
+      SST:'silkscreen top (white text)', SSB:'silkscreen bottom',
+      SMT:'soldermask top', SMB:'soldermask bottom',
+      DRL:'drill holes',
+      VCC:'inner plane VCC (+5V)', GND:'inner plane GND',
+      OVV:'inner plane −12V / Vee', IN1:'inner plane 1', IN2:'inner plane 2',
+    };
+    for (const L of ALL_LAYERS) {
+      const b = document.createElement('button');
+      b.className = 'layer-chip' + (activeLayers.has(L) ? ' active' : '');
+      b.dataset.layer = L;
+      b.textContent = L;
+      b.title = TITLES[L] || L;
+      b.onclick = () => {
+        if (activeLayers.has(L)) activeLayers.delete(L); else activeLayers.add(L);
+        b.classList.toggle('active');
+        render();
+      };
+      host.appendChild(b);
+    }
+  }
+
+  // ---- rendering ----------------------------------------------------------
+  // Per-layer colour. NetScope's own UI uses similar conventions.
+  const LAYER_STYLE = {
+    TOP: { stroke:'#c66', fill:'#c66',  alpha: 0.9  },
+    BOT: { stroke:'#66c', fill:'#66c',  alpha: 0.9  },
+    SST: { stroke:'#fff', fill:'#fff',  alpha: 0.9  },
+    SSB: { stroke:'#aaa', fill:'#aaa',  alpha: 0.9  },
+    SMT: { stroke:'#3a3', fill:'#3a3',  alpha: 0.35 },
+    SMB: { stroke:'#3a3', fill:'#3a3',  alpha: 0.35 },
+    DRL: { stroke:'#ff6', fill:'#ff6',  alpha: 1.0  },
+    // Inner power / ground planes — colour-coded distinct hues.
+    VCC: { stroke:'#e85', fill:'#e85',  alpha: 0.4  },  // VCC (orange)
+    GND: { stroke:'#888', fill:'#888',  alpha: 0.4  },  // GND (grey)
+    OVV: { stroke:'#a4f', fill:'#a4f',  alpha: 0.4  },  // -12V / negative supply (purple)
+    IN1: { stroke:'#a4f', fill:'#a4f',  alpha: 0.4  },
+    IN2: { stroke:'#e85', fill:'#e85',  alpha: 0.4  },
+  };
+
+  function render() {
+    if (!info) return;
+    resizeCanvas();
+    const dpi = info.dpi || 200;
+    const bw = parseFloat(info.pcb_width)  * dpi;
+    const bh = parseFloat(info.pcb_height) * dpi;
+    ctx.fillStyle = '#0d0d0d';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    // Apply transform once, in pcb-native units → screen px. Mirror X when
+    // viewing the bottom so refdes/silk read correctly.
+    ctx.save();
+    ctx.translate(tx, ty);
+    ctx.scale(scale, scale);
+    if (view === 'bot') {
+      ctx.translate(bw, 0);
+      ctx.scale(-1, 1);
+    }
+
+    // Board outline
+    ctx.strokeStyle = '#444';
+    ctx.lineWidth = 1.5 / scale;
+    ctx.strokeRect(0, 0, bw, bh);
+
+    // Draw each active layer. Order matters: inner planes & soldermask first
+    // (bottom of the stack), then copper, then silkscreen, then drills on top.
+    const order = ['VCC','GND','OVV','IN1','IN2','SMT','SMB','TOP','BOT','SST','SSB','DRL'];
+    for (const L of order) {
+      if (!activeLayers.has(L)) continue;
+      const layer = layerData[L];
+      if (!layer) continue;
+      drawLayer(L, layer);
+    }
+
+    // Parts overlay (refdes squares + selected highlight)
+    drawPartsOverlay();
+    ctx.restore();
+  }
+
+  function drawLayer(L, layer) {
+    const sty = LAYER_STYLE[L] || LAYER_STYLE.TOP;
+    ctx.globalAlpha = sty.alpha;
+    ctx.strokeStyle = sty.stroke;
+    ctx.fillStyle   = sty.fill;
+    // Paths (traces): lineWidth comes from ap_w (aperture width).
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    for (const p of layer.paths || []) {
+      ctx.lineWidth = (parseFloat(p.ap_w) || 1);
+      ctx.beginPath();
+      ctx.moveTo(parseFloat(p.start.x), parseFloat(p.start.y));
+      for (const pt of p.points || []) ctx.lineTo(parseFloat(pt.x), parseFloat(pt.y));
+      ctx.stroke();
+    }
+    // Flashes (pads/vias/holes): drawn as circles/rects sized by ap_w/ap_h.
+    for (const f of layer.flashes || []) {
+      const w = parseFloat(f.ap_w) || 1;
+      const h = parseFloat(f.ap_h) || 0;
+      const x = parseFloat(f.x), y = parseFloat(f.y);
+      if (L === 'DRL' || f.ftype === 'via' || h === 0) {
+        ctx.beginPath(); ctx.arc(x, y, Math.max(w/2, 0.5), 0, Math.PI*2);
+        ctx.fill();
+      } else {
+        ctx.fillRect(x - w/2, y - h/2, w, h);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // ---- parts overlay ------------------------------------------------------
+  let selectedRefdes = null;
+  let hoveredRefdes  = null;
+
+  // Cached parts list with native-unit positions for hit testing.
+  let partList = [];   // [{ref, x, y, w, h, layer}]
+
+  function buildPartList() {
+    if (!parts || !info) return;
+    const dpi = info.dpi || 200;
+    const bh = parseFloat(info.pcb_height) * dpi;
+    flipY = calib.flipY;
+    partList = [];
+    for (const [ref, p] of Object.entries(parts)) {
+      if (!p) continue;
+      // amigapcb stores positions in inches; convert to native pcb units.
+      const x = parseFloat(p.x) * dpi + calib.dx;
+      let y  = parseFloat(p.y) * dpi;
+      if (calib.flipY) y = bh - y;
+      y += calib.dy;
+      if (!isFinite(x) || !isFinite(y)) continue;
+      // Bounding box: from pins only. The component centroid is the position
+      // of the silkscreen reference designator label, which on many parts
+      // sits well outside the actual component body (SIMM slots, Zorro
+      // connectors, long electrolytic caps). Including the centroid in the
+      // bbox produced a thin sliver running from the label to the farthest
+      // pin — which read as "the box is somewhere weird, not on the chip".
+      const pins = p.pins ? Object.values(p.pins) : [];
+      const pxs = [], pys = [];
+      for (const pin of pins) {
+        const px = parseFloat(pin.x) * dpi + calib.dx;
+        let   py = parseFloat(pin.y) * dpi;
+        if (calib.flipY) py = bh - py;
+        py += calib.dy;
+        if (!isFinite(px) || !isFinite(py)) continue;
+        pxs.push(px); pys.push(py);
+      }
+      let xmin, ymin, xmax, ymax;
+      if (pxs.length) {
+        xmin = Math.min.apply(null, pxs);
+        xmax = Math.max.apply(null, pxs);
+        ymin = Math.min.apply(null, pys);
+        ymax = Math.max.apply(null, pys);
+      } else {
+        // No pins (silkscreen-only / mechanical marker) — small square at
+        // the centroid so hover still resolves.
+        xmin = xmax = x; ymin = ymax = y;
+      }
+      // Guarantee a minimum visible size so single-pin parts and zero-area
+      // bboxes are still hittable / drawable.
+      const PAD = 8;
+      const MIN_SIZE = 24;
+      xmin -= PAD; ymin -= PAD; xmax += PAD; ymax += PAD;
+      if (xmax - xmin < MIN_SIZE) {
+        const cx = (xmin + xmax) / 2; xmin = cx - MIN_SIZE/2; xmax = cx + MIN_SIZE/2;
+      }
+      if (ymax - ymin < MIN_SIZE) {
+        const cy = (ymin + ymax) / 2; ymin = cy - MIN_SIZE/2; ymax = cy + MIN_SIZE/2;
+      }
+      partList.push({ref, layer: (p.layer || 'TOP').toUpperCase(),
+                     bx: xmin, by: ymin, bw: xmax-xmin, bh: ymax-ymin,
+                     cx: x, cy: y,
+                     npins: pxs.length});
+    }
+  }
+
+  let debugShowAllParts = false;   // toggled via 🔧 button in the toolbar
+
+  function drawPartsOverlay() {
+    if (!partList.length) return;
+    const showLayer = view === 'top' ? 'TOP' : 'BOT';
+    const dotR = Math.max(2, 4 / scale);
+
+    // Debug overlay: dim outline at every part on the visible side, so the
+    // user can verify all parts register against the rendered layers.
+    if (debugShowAllParts) {
+      for (const p of partList) {
+        if (p.layer !== showLayer) continue;
+        ctx.strokeStyle = 'rgba(102,204,255,0.35)';
+        ctx.lineWidth = 1 / scale;
+        ctx.strokeRect(p.bx, p.by, p.bw, p.bh);
+        // Centroid dot.
+        ctx.fillStyle = 'rgba(255,204,102,0.55)';
+        ctx.beginPath(); ctx.arc(p.cx, p.cy, dotR, 0, Math.PI*2); ctx.fill();
+      }
+    }
+
+    for (const p of partList) {
+      if (p.layer !== showLayer) continue;
+      if (p.ref === selectedRefdes) {
+        ctx.strokeStyle = '#fc6'; ctx.lineWidth = 3 / scale;
+        ctx.strokeRect(p.bx, p.by, p.bw, p.bh);
+        ctx.fillStyle = 'rgba(255,204,102,0.18)';
+        ctx.fillRect(p.bx, p.by, p.bw, p.bh);
+        // Centroid crosshair so the anchor is obvious even on big chips.
+        ctx.strokeStyle = '#fc6'; ctx.lineWidth = 2 / scale;
+        ctx.beginPath();
+        ctx.moveTo(p.cx - 12/scale, p.cy); ctx.lineTo(p.cx + 12/scale, p.cy);
+        ctx.moveTo(p.cx, p.cy - 12/scale); ctx.lineTo(p.cx, p.cy + 12/scale);
+        ctx.stroke();
+      } else if (p.ref === hoveredRefdes) {
+        ctx.strokeStyle = '#6cf'; ctx.lineWidth = 2 / scale;
+        ctx.strokeRect(p.bx, p.by, p.bw, p.bh);
+        // Small centroid dot on hover too.
+        ctx.fillStyle = '#6cf';
+        ctx.beginPath(); ctx.arc(p.cx, p.cy, dotR, 0, Math.PI*2); ctx.fill();
+      }
+    }
+  }
+
+  function partAtScreen(mx, my) {
+    if (!info || !partList.length) return null;
+    const dpi = info.dpi || 200;
+    const bw = parseFloat(info.pcb_width) * dpi;
+    // Inverse of the current transform.
+    let nx = (mx - tx) / scale;
+    let ny = (my - ty) / scale;
+    if (view === 'bot') nx = bw - nx;
+    const showLayer = view === 'top' ? 'TOP' : 'BOT';
+    for (const p of partList) {
+      if (p.layer !== showLayer) continue;
+      if (nx >= p.bx && nx <= p.bx + p.bw && ny >= p.by && ny <= p.by + p.bh) {
+        return p;
+      }
+    }
+    return null;
+  }
+
+  function updateHover(e) {
+    const r = pane.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+    const hit = partAtScreen(e.clientX - r.left, e.clientY - r.top);
+    const ref = hit ? hit.ref : null;
+    if (ref !== hoveredRefdes) {
+      hoveredRefdes = ref;
+      hoverReadout.innerHTML = ref
+        ? `<span class="rd">${esc(ref)}</span>` +
+          (parts[ref]?.part_no ? ` <span class="nm">${esc(parts[ref].part_no)}</span>` : '')
+        : '<span class="rd" style="color:#555">—</span>';
+      render();
+    }
+    pane.style.cursor = ref ? 'pointer' : (dragging ? 'grabbing' : 'grab');
+  }
+
+  pane.addEventListener('click', (e) => {
+    if (e.detail !== 1) return;          // ignore drags / double-clicks
+    const r = pane.getBoundingClientRect();
+    const hit = partAtScreen(e.clientX - r.left, e.clientY - r.top);
+    if (hit) {
+      selectedRefdes = hit.ref;
+      activateTab('lookup');
+      doLookup('refdes', hit.ref);
+      render();
+    }
+  });
+
+  // ---- jump helper: pan & highlight a refdes ------------------------------
+  function jumpToRefdes(ref) {
+    if (!partList.length) return;
+    const p = partList.find(p => p.ref === ref || p.ref === ref.toUpperCase());
+    if (!p) { alert(`${ref} not in ${boardId}'s parts list (NetScope).`); return; }
+    selectedRefdes = p.ref;
+    // Switch view if the part is on the opposite side.
+    if (p.layer !== (view === 'top' ? 'TOP' : 'BOT')) {
+      setView(p.layer === 'BOT' ? 'bot' : 'top');
+    }
+    // Zoom in on the part, centred. Bigger zoom for tiny passives, capped for big ICs.
+    const targetScale = Math.max(scale, Math.min(5, 1.2));
+    scale = targetScale;
+    let cx = p.cx, cy = p.cy;
+    const r = pane.getBoundingClientRect();
+    let sx = r.width / 2, sy = r.height / 2;
+    // Account for the mirror flip when on bottom view.
+    const dpi = info.dpi || 200;
+    const bw = parseFloat(info.pcb_width) * dpi;
+    if (view === 'bot') cx = bw - cx;
+    tx = sx - cx * scale;
+    ty = sy - cy * scale;
+    render();
+  }
+
+  // ---- source banner ------------------------------------------------------
+  async function loadSourceBanner(boardMeta) {
+    const x = document.getElementById('src-text');
+    x.innerHTML = `<b>${esc(boardMeta.name || boardId)}</b> · `
+                + `<code>${esc(boardId)}</code> · `
+                + `NetScope JSON mirror of amigapcb.org · `
+                + `${esc((boardMeta.info || '').substring(0, 80))}`;
+  }
+
+  // ---- knowledge sidebar (subset of board.html) --------------------------
+  async function loadPills() {
+    try {
+      const s = await fetchJSON('/api/stats');
+      const pills = document.getElementById('pills');
+      pills.classList.remove('placeholder');
+      const parts2 = [];
+      for (const c of (s.top_chips || []).slice(0, 8))
+        parts2.push(AmigaJumpMenu.pillHTML({ kind: 'chip',   value: c.chip,   count: c.n }));
+      for (const r of (s.top_refdes || []).slice(0, 14))
+        parts2.push(AmigaJumpMenu.pillHTML({ kind: 'refdes', value: r.refdes, count: r.n, validated: r.validated }));
+      pills.innerHTML = parts2.join('');
+      AmigaJumpMenu.bindIn(pills, jumpMenuCtx());
+      pills.querySelectorAll('.dchip-go').forEach(el => {
+        const chip = el.closest('.dchip');
+        el.addEventListener('click', () => doLookup(chip.dataset.kind, chip.dataset.value));
+      });
+    } catch (e) {
+      document.getElementById('pills').textContent = 'API unreachable: ' + e.message;
+    }
+  }
+
+  function jumpMenuCtx() {
+    // Expose the chipMap in the shape the chooser expects: each entry needs
+    // a refdes key so chip pills can drive panInCurrentView. svg_path /
+    // sheet_name are left blank — the schematic action falls back to PDF.
+    const chipMap = {};
+    for (const [chip, rd] of Object.entries(chipToRefdes)) {
+      chipMap[chip] = { refdes: rd };
+    }
+    return {
+      currentBoardDir:  boardId,
+      modelCode,
+      viewerKind:       'netscope',
+      chipMap,
+      panInCurrentView: jumpToRefdes,
+      onChipDefault:    (chip) => {
+        const rd = chipToRefdes[chip];
+        if (rd) jumpToRefdes(rd);
+      },
+    };
+  }
+
+  function activateTab(name) {
+    document.querySelectorAll('.tabs button').forEach(x => {
+      x.classList.toggle('active', x.dataset.tab === name);
+      x.style.color = (x.dataset.tab === name) ? '#6cf' : '#888';
+      x.style.borderBottomColor = (x.dataset.tab === name) ? '#6cf' : 'transparent';
+    });
+    document.getElementById('tab-ask').style.display    = (name === 'ask') ? 'block' : 'none';
+    document.getElementById('tab-lookup').style.display = (name === 'lookup') ? 'block' : 'none';
+  }
+  document.querySelector('.tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-tab]'); if (b) activateTab(b.dataset.tab);
+  });
+
+  async function doLookup(kind, value) {
+    if (!value) return;
+    activateTab('lookup');
+
+    // Chip lookup (e.g. "Paula") — resolve to the board-specific refdes via
+    // the chip→refdes map and pan the raster to it. If the chip isn't on
+    // this board we still run the corpus search so the user sees results.
+    let resolvedRefdes = null;
+    if (kind === 'chip' && chipToRefdes[value]) {
+      resolvedRefdes = chipToRefdes[value];
+      jumpToRefdes(resolvedRefdes);
+    }
+
+    const sel = document.getElementById('selected');
+    sel.classList.remove('placeholder');
+    const resolvedLine = resolvedRefdes
+      ? `<div style="color:#9c9;font-size:11px;margin-top:4px;">${esc(value)} on this board = <code style="color:#6cf">${esc(resolvedRefdes)}</code> · panned on PCB</div>`
+      : (kind === 'chip'
+          ? `<div style="color:#fa8;font-size:11px;margin-top:4px;">no refdes mapping for ${esc(value)} on ${esc(modelCode || boardId)}</div>`
+          : '');
+    sel.innerHTML = `<code style="color:#6cf;">${esc(kind)} = ${esc(value)}</code>`
+                  + (modelCode ? `<span style="color:#888;margin-left:6px;font-size:11px;">scoped to ${modelCode}</span>` : '')
+                  + resolvedLine
+                  + `<div id="sel-v" style="margin-top:6px;"></div>`
+                  + `<div id="sel-jump" style="margin-top:8px;"></div>`;
+    // Prominent "📐 open schematic" affordance: one click from clicking a
+    // part on the PCB (or typing a chip name) to seeing it on the schematic.
+    // For chip kind we look up the schematic via the resolved refdes.
+    const schemRefdes = kind === 'refdes' ? value : resolvedRefdes;
+    if (schemRefdes) {
+      try {
+        const u = new URL('/api/schematic-pages', location.origin);
+        u.searchParams.set('refdes', schemRefdes);
+        if (modelCode) u.searchParams.set('model', modelCode);
+        const data = await fetchJSON(u);
+        const pdf = (data.pdf_matches || [])[0];
+        if (pdf) {
+          const useViewer = !!pdf.xy;
+          const dest = useViewer
+            ? `./pdf-jump.html?pdf=${encodeURIComponent(pdf.pdf)}&refdes=${encodeURIComponent(schemRefdes)}&page=${pdf.page}&board=${encodeURIComponent(boardId)}${modelCode?'&model='+encodeURIComponent(modelCode):''}`
+            : `/raw/amigawiki/2026-06-11/pdfs/${encodeURIComponent(pdf.pdf)}#page=${pdf.page}`;
+          const sub = useViewer
+            ? `pans + highlights ${schemRefdes} on page ${pdf.page} of ${pdf.pdf}`
+            : `opens ${pdf.pdf} at page ${pdf.page} (no xy index, so no auto-highlight)`;
+          const title = kind === 'chip'
+            ? `Open ${esc(value)} (${esc(schemRefdes)}) on schematic`
+            : `Open ${esc(value)} on schematic`;
+          document.getElementById('sel-jump').innerHTML =
+            `<a class="chip-action-card" href="${dest}" target="_blank">`
+            + `<span style="font-size:18px;">📐</span>`
+            + `<span><strong>${title}</strong>`
+            + `<span style="display:block;color:#9c9;font-size:11px;font-weight:400;margin-top:2px;">${sub}</span>`
+            + `</span></a>`;
+        }
+      } catch (e) { /* leave empty */ }
+    }
+    const results = document.getElementById('results');
+    results.textContent = 'searching…';
+    const url = new URL('/api/issues', location.origin);
+    url.searchParams.set(kind, value);
+    if (modelCode) url.searchParams.set('model', modelCode);
+    url.searchParams.set('limit', '15');
+    try {
+      const data = await fetchJSON(url);
+      const vbox = document.getElementById('sel-v');
+      if (vbox && data.validation) {
+        const v = data.validation;
+        vbox.innerHTML = v.validated
+          ? `<span class="validation v-ok">✓ in AmigaWiki schematic</span> <span style="color:#888;font-size:11px;">${v.in_schematics_for_models.join(', ') || 'across schematics'}</span>`
+          : `<span class="validation v-bad">⚠ not in any schematic</span>`;
+      }
+      if (!data.results.length) {
+        results.classList.add('placeholder');
+        results.textContent = `no corpus hits for ${kind}=${value}${modelCode ? ' in '+modelCode : ''}.`;
+        return;
+      }
+      results.classList.remove('placeholder');
+      results.innerHTML = data.results.map(r => {
+        const rdPills = (r.refdes || []).slice(0, 10).map(p =>
+          AmigaJumpMenu.pillHTML({ kind: 'refdes', value: p.refdes, count: p.cnt })).join('');
+        const chPills = (r.chips || []).slice(0, 6).map(p =>
+          AmigaJumpMenu.pillHTML({ kind: 'chip', value: p.chip, count: p.cnt })).join('');
+        const pillBox = (rdPills || chPills) ? `<div class="hit-pills">${rdPills}${chPills}</div>` : '';
+        return `<div class="hit">
+                  <div class="ti">${esc(r.title)}</div>
+                  <div class="h">§ ${esc(r.heading) || '(intro)'} · ${r.char_count} chars · score ${r.score}</div>
+                  ${pillBox}
+                  <div class="meta"><a href="/api/section/${r.id}" target="_blank">section JSON</a>
+                    <a href="${esc(r.source_url)}" target="_blank">source</a></div>
+                </div>`;
+      }).join('');
+      AmigaJumpMenu.bindIn(results, jumpMenuCtx());
+    } catch (e) {
+      results.classList.add('placeholder');
+      results.textContent = 'API error: ' + e.message;
+    }
+  }
+
+  // ---- bootstrap ----------------------------------------------------------
+  (async function bootstrap() {
+    try {
+      // Match NetScope's structure: each JSON has {code, message, data}.
+      const infoDoc = await fetchJSON(`${NETSCOPE}/pcb-info.json`);
+      info = infoDoc.data;
+      const boardMeta = info.name || {};
+      document.getElementById('meta').textContent = boardMeta.name || boardId;
+      loadSourceBanner(boardMeta);
+
+      // Use the layer list pcb-info declares (so A4000 gets VCC/GND/OVV +
+      // SSB; A500 gets the basic six).
+      ALL_LAYERS = (info.layers || []).map(l => l.layer);
+
+      const partsDoc = await fetchJSON(`${NETSCOPE}/parts.json`);
+      parts = partsDoc.data?.comp || {};
+      buildPartList();
+      document.getElementById('hover-readout').firstChild.textContent =
+        `${Object.keys(parts).length} components`;
+
+      renderLayerControls();
+      resizeCanvas();
+      // Load every layer pcb-info lists (typical board: 6 layers ~25 MB;
+      // A4000T: 10 layers ~26 MB. Acceptable for an interactive page).
+      const fetches = ALL_LAYERS.map(L =>
+        fetchJSON(`${NETSCOPE}/layers/${L}.json`)
+          .then(d => { layerData[L] = d.data?.layer || {paths:[], flashes:[]}; })
+          .catch(() => { /* missing layer, ignore */ })
+      );
+      await Promise.all(fetches);
+      fitView();
+
+      // Load chip → refdes map for this model so "Paula" → pan to U400.
+      // We only set the entries whose refdes actually exists in parts.json.
+      if (modelCode) {
+        try {
+          const cm = await fetchJSON(`/api/chip-map/${encodeURIComponent(modelCode)}`);
+          const map = {};
+          for (const [chip, info] of Object.entries(cm.by_chip || {})) {
+            if (parts[info.refdes]) map[chip] = info.refdes;
+          }
+          chipToRefdes = map;
+          console.log('chip→refdes for', modelCode, '=', chipToRefdes);
+        } catch (e) { /* fall through with empty map */ }
+      }
+
+      // ?refdes=U200 → pan & highlight on load.
+      const initialRefdes = params.get('refdes');
+      if (initialRefdes) {
+        // Give the canvas one frame to settle so jump centring is correct.
+        requestAnimationFrame(() => jumpToRefdes(initialRefdes));
+      }
+
+      loadPills();
+      AmigaAsk && AmigaAsk.init({
+        root: document.getElementById('tab-ask'),
+        input: document.getElementById('ask-input'),
+        submit: document.getElementById('ask-submit'),
+        model: modelCode,
+        currentBoardDir: boardId,
+        viewerKind: 'netscope',
+        chipMap: {},
+        onJump: jumpToRefdes,
+        onPdfPage: openPdf,
+        onSwitchBoard: switchBoard,
+      });
+    } catch (e) {
+      document.getElementById('src-text').innerHTML =
+        `<span style="color:#fa8">could not load board <code>${esc(boardId)}</code>: ${esc(e.message)}</span>`;
+      console.error(e);
+    }
+  })();
+
+  function openPdf(pdfFile, page) {
+    if (!pdfFile) return;
+    let url = `/raw/amigawiki/2026-06-11/pdfs/${encodeURIComponent(pdfFile)}`;
+    if (page) url += `#page=${page}`;
+    window.open(url, '_blank');
+  }
+  function switchBoard(boardDir, pcb, kind) {
+    if (!boardDir) return;
+    if (kind === 'interactive' && pcb) {
+      location.href = `./board.html?board=${encodeURIComponent(boardDir)}&pcb=${encodeURIComponent(pcb)}`;
+    } else {
+      location.href = `./board-svg.html?board=${encodeURIComponent(boardDir)}&view=top`;
+    }
+  }
+</script>
+<script src="./jump-menu.js"></script>
+<script src="./ask-tab.js"></script>
+
+</body>
+</html>

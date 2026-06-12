@@ -48,72 +48,154 @@
 <main>
 
 <section>
-  <h2>Interactive boards (KiCanvas)</h2>
+  <h2>Interactive boards (KiCanvas WebGL · layer toggle, click-to-select)</h2>
   <div class="grid">
+
     <div class="card">
       <h3>Amiga 2000 Rev 6.2</h3>
-      <div class="meta">KiCad 7 · rhaamo recreation</div>
+      <div class="meta">KiCad 6 sexpr · rhaamo recreation</div>
       <p><span class="badge b-live">interactive</span></p>
       <div class="actions">
         <a href="./board.html?board=amiga2000-rev6.2&pcb=amiga2000.kicad_pcb">Open PCB →</a>
         <a href="./board.html?board=amiga2000-rev6.2&pcb=amiga2000.kicad_sch">Open schematic →</a>
       </div>
     </div>
-  </div>
-</section>
-
-<section>
-  <h2>Static boards (KiCad CLI → SVG fallback)</h2>
-  <p style="color:#888;max-width:60ch;margin:-4px 0 14px;font-size:12px;">
-    These KiCad sources predate KiCanvas's supported format (most are KiCad 5).
-    Rendered to SVG via the installed KiCad 9 CLI. Pan/zoom works, but no
-    layer toggle or part hover — knowledge sidebar still functions.
-  </p>
-  <div class="grid">
 
     <div class="card">
       <h3>Rämixx 500 (A500+ Rev 8A.1)</h3>
-      <div class="meta">KiCad 5 · SukkoPera</div>
+      <div class="meta">KiCad 5 → 8 sexpr · SukkoPera (auto-upgraded)</div>
       <div class="origin">100% open-source recreation, CC BY-NC-SA</div>
-      <p><span class="badge b-svg">svg</span></p>
+      <p><span class="badge b-live">interactive</span> <span class="badge b-svg">svg fallback</span></p>
       <div class="actions">
-        <a href="./board-svg.html?board=ramixx500&view=top">PCB (top) →</a>
-        <a href="./board-svg.html?board=ramixx500&view=silk">PCB (silk) →</a>
-        <a href="./board-svg.html?board=ramixx500&view=bottom">PCB (bottom) →</a>
+        <a href="./board.html?board=ramixx500&pcb=Raemixx500.kicad_pcb">Open PCB (interactive) →</a>
+        <a href="./board-svg.html?board=ramixx500&view=top">PCB SVG (top / silk / bottom) →</a>
       </div>
     </div>
 
     <div class="card">
       <h3>A600 Reborn</h3>
-      <div class="meta">KiCad 5 · istedman / Mick @ EAB</div>
-      <div class="origin">Recapture + S-Video mod, works & boots</div>
-      <p><span class="badge b-svg">svg</span></p>
+      <div class="meta">KiCad 5 → 8 sexpr · istedman / Mick @ EAB (auto-upgraded)</div>
+      <div class="origin">Recapture + S-Video mod, works &amp; boots</div>
+      <p><span class="badge b-live">interactive</span> <span class="badge b-svg">svg fallback</span></p>
       <div class="actions">
-        <a href="./board-svg.html?board=a600reborn&view=top">PCB (top) →</a>
-        <a href="./board-svg.html?board=a600reborn&view=silk">PCB (silk) →</a>
-        <a href="./board-svg.html?board=a600reborn&view=bottom">PCB (bottom) →</a>
+        <a href="./board.html?board=a600reborn&pcb=A600_Svideo_Working/KiCAD/Amiga600.kicad_pcb">Open PCB (interactive) →</a>
+        <a href="./board-svg.html?board=a600reborn&view=top">PCB SVG (top / silk / bottom) →</a>
       </div>
     </div>
 
     <div class="card">
       <h3>ReAmiga 3000TH</h3>
-      <div class="meta">KiCad 5 · Hertell / iansbremner</div>
+      <div class="meta">KiCad 5 → 8 sexpr · Hertell / iansbremner (auto-upgraded)</div>
       <div class="origin">Hertell's A3000 recreation, KiCad-port</div>
-      <p><span class="badge b-svg">svg</span></p>
+      <p><span class="badge b-live">interactive</span> <span class="badge b-svg">svg fallback</span></p>
       <div class="actions">
-        <a href="./board-svg.html?board=reamiga-3000&view=top">PCB (top) →</a>
-        <a href="./board-svg.html?board=reamiga-3000&view=silk">PCB (silk) →</a>
-        <a href="./board-svg.html?board=reamiga-3000&view=bottom">PCB (bottom) →</a>
+        <a href="./board.html?board=reamiga-3000&pcb=A3000.kicad_pcb">Open PCB (interactive) →</a>
+        <a href="./board-svg.html?board=reamiga-3000&view=top">PCB SVG (top / silk / bottom) →</a>
       </div>
     </div>
 
     <div class="card">
-      <h3>Amiga peripherals</h3>
-      <div class="meta">KiCad 5 · BleuLlama</div>
+      <h3>Amiga peripherals (BleuLlama)</h3>
+      <div class="meta">KiCad 5 → 8 sexpr · BleuLlama (CD32 ctrl auto-upgraded)</div>
       <div class="origin">A500 keyboard, CD32 controller, Jaguar pad</div>
-      <p><span class="badge b-svg">svg</span></p>
+      <p><span class="badge b-live">interactive</span> <span class="badge b-svg">svg fallback</span></p>
       <div class="actions">
-        <a href="./board-svg.html?board=bleullama-amigaschematics&view=top">PCBs (top) →</a>
+        <a href="./board.html?board=bleullama-amigaschematics&pcb=Controllers/CD32/CD32_Controller.kicad_pcb">CD32 Controller (interactive) →</a>
+        <a href="./board-svg.html?board=bleullama-amigaschematics&view=top">PCBs SVG (top) →</a>
+      </div>
+    </div>
+
+  </div>
+
+  <p style="color:#888;max-width:70ch;margin:14px 0 0;font-size:12px;">
+    Auto-upgraded boards started life as KiCad 5 sources. `scripts/upgrade_kicad_pcbs.sh`
+    drives the KiCad-bundled <code>pcbnew</code> Python module's load+save to rewrite
+    them as KiCad 8 sexpr (version 20241229), which KiCanvas's WebGL parser handles. The
+    SVG fallback link is kept for layer-by-layer comparison and as a non-WebGL escape hatch.
+  </p>
+</section>
+
+<section>
+  <h2>Interactive PCB explorer (NetScope mirror of amigapcb.org)</h2>
+  <p style="color:#888;max-width:70ch;margin:-4px 0 14px;font-size:12px;">
+    Hand-traced PCB data (parts, pins, nets, copper geometry) mirrored from
+    <a href="https://pcb.amiga.technology/" style="color:#6cf;">NetScope Amiga</a> —
+    the only open source for interactive A500 / A1200 / A4000 / A4000T / CD32 layouts.
+    Click a refdes pin to look it up; layer chips toggle copper / silk / soldermask /
+    inner power planes. Schematics still load from the AmigaWiki PDFs (see below).
+  </p>
+  <div class="grid">
+
+    <div class="card">
+      <h3>Amiga 500 Rev 8A</h3>
+      <div class="meta">NetScope · 447 components · 6 layers</div>
+      <div class="origin">Late-production European A500 mainboard</div>
+      <p><span class="badge b-live">interactive (raster)</span></p>
+      <div class="actions">
+        <a href="./board-netscope.html?board=a500r8a">Open PCB →</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Amiga 600 Rev 2A (beta)</h3>
+      <div class="meta">NetScope · 8-layer board (with VCC/GND/SSB)</div>
+      <div class="origin">A600 — the small one</div>
+      <p><span class="badge b-live">interactive (raster)</span></p>
+      <div class="actions">
+        <a href="./board-netscope.html?board=a600r2a">Open PCB →</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Amiga 1200 Rev 1D.1 + Rev 2B</h3>
+      <div class="meta">NetScope · two revisions available</div>
+      <div class="origin">Early (1D.1, clockport header) and late (2B, Budgie A) boards</div>
+      <p><span class="badge b-live">interactive (raster)</span></p>
+      <div class="actions">
+        <a href="./board-netscope.html?board=a1200r1d1">A1200 Rev 1D.1 →</a>
+        <a href="./board-netscope.html?board=a1200r2b">A1200 Rev 2B →</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Amiga 4000D Rev B + Rev 2</h3>
+      <div class="meta">NetScope · 10 layers · VCC / GND / OVV planes</div>
+      <div class="origin">Desktop A4000. Most common Rev B mainboard.</div>
+      <p><span class="badge b-live">interactive (raster)</span></p>
+      <div class="actions">
+        <a href="./board-netscope.html?board=a4k">A4000D Rev B (most common) →</a>
+        <a href="./board-netscope.html?board=a4kr2">A4000D Rev 2 (early, NiCd) →</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Amiga 4000T Rev 4 (beta)</h3>
+      <div class="meta">NetScope · 10 layers · IN1/IN2/GND/VCC planes</div>
+      <div class="origin">Tower A4000T mainboard</div>
+      <p><span class="badge b-live">interactive (raster)</span></p>
+      <div class="actions">
+        <a href="./board-netscope.html?board=a4ktr4">Open PCB →</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>CD32 Rev 3 (beta) + Rev 4.1 (beta)</h3>
+      <div class="meta">NetScope · two revisions, expansion port pads pending</div>
+      <div class="origin">Rev 4 (FR) has different audio paths than Rev 3</div>
+      <p><span class="badge b-live">interactive (raster)</span></p>
+      <div class="actions">
+        <a href="./board-netscope.html?board=cd32r3">CD32 Rev 3 →</a>
+        <a href="./board-netscope.html?board=cd32r4">CD32 Rev 4.1 →</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>A2386sx Rev 1.0 (beta)</h3>
+      <div class="meta">NetScope · bridgeboard (goes in A2000/A3000)</div>
+      <div class="origin">386sx bridge card</div>
+      <p><span class="badge b-live">interactive (raster)</span></p>
+      <div class="actions">
+        <a href="./board-netscope.html?board=a2386">Open PCB →</a>
       </div>
     </div>
 
@@ -121,18 +203,17 @@
 </section>
 
 <section>
-  <h2>No KiCad source yet</h2>
+  <h2>Schematic-only (PDF + PNG, no interactive layout)</h2>
   <p style="color:#888;max-width:60ch;margin:-4px 0 14px;font-size:12px;">
-    No open-source KiCad mainboard recreation exists for these (as of this scan).
-    For now, fall back to the original AmigaWiki PDF schematics.
+    Schematic PDFs and PNGs we ship alongside the interactive layouts above.
+    These open in your PDF viewer for hand-tracing or refdes-by-refdes diagnostics.
   </p>
   <div class="grid">
 
     <div class="card">
-      <h3>Amiga 1200</h3>
-      <div class="meta">no KiCad mainboard</div>
-      <div class="origin">ReAmiga 1200 (Hertell) is Sprint Layout, not yet ported</div>
-      <p><span class="badge b-pdf">pdf only</span></p>
+      <h3>Amiga 1200 schematics</h3>
+      <div class="meta">AmigaWiki PDFs (Rev 1 + Rev 2)</div>
+      <p><span class="badge b-pdf">pdf schematic</span></p>
       <div class="actions">
         <a href="../raw/amigawiki/2026-06-11/pdfs/A1200_R1.pdf">A1200 Rev 1 PDF →</a>
         <a href="../raw/amigawiki/2026-06-11/pdfs/A1200_R2.pdf">A1200 Rev 2 PDF →</a>
@@ -140,10 +221,21 @@
     </div>
 
     <div class="card">
-      <h3>CD32</h3>
-      <div class="meta">no KiCad mainboard</div>
-      <div class="origin">BleuLlama only has CD32 controller (joystick) KiCad</div>
-      <p><span class="badge b-pdf">pdf only</span></p>
+      <h3>Amiga 4000 schematics</h3>
+      <div class="meta">AmigaWiki PDFs (Rev B + CR Rev D + T)</div>
+      <p><span class="badge b-pdf">pdf schematic</span></p>
+      <div class="actions">
+        <a href="../raw/amigawiki/2026-06-11/pdfs/A4000_Rb.pdf">A4000 Rev B PDF →</a>
+        <a href="../raw/amigawiki/2026-06-11/pdfs/A4000CR_Rd.pdf">A4000 CR Rev D PDF →</a>
+        <a href="../raw/amigawiki/2026-06-11/pdfs/A4000T_R4.pdf">A4000T Rev 4 PDF →</a>
+        <a href="../raw/amigawiki/2026-06-11/pdfs/A4000T_Modules.pdf">A4000T modules PDF →</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>CD32 schematics</h3>
+      <div class="meta">AmigaWiki PDFs (Rev 3 + Rev 4)</div>
+      <p><span class="badge b-pdf">pdf schematic</span></p>
       <div class="actions">
         <a href="../raw/amigawiki/2026-06-11/pdfs/CD32_R3.pdf">CD32 Rev 3 PDF →</a>
         <a href="../raw/amigawiki/2026-06-11/pdfs/CD32_R4.pdf">CD32 Rev 4 PDF →</a>
@@ -152,20 +244,23 @@
 
     <div class="card">
       <h3>Amiga 1000</h3>
-      <div class="meta">no KiCad and no AmigaWiki PDF</div>
-      <div class="origin">Tracked: needs an alternate schematic source</div>
-      <p><span class="badge b-none">none</span></p>
+      <div class="meta">Devili PNG mirror (4x4.hopto.org)</div>
+      <div class="origin">No KiCad and no AmigaWiki PDF; Dave Haynie's scans only</div>
+      <p><span class="badge b-pdf">png schematic</span></p>
+      <div class="actions">
+        <a href="https://www.devili.iki.fi/mirrors/4x4.hopto.org/a1000.zip">a1000.zip (devili) →</a>
+      </div>
     </div>
 
     <div class="card">
-      <h3>A4000 (Acill Replica)</h3>
+      <h3>A4000 (Acill KiCad replica)</h3>
       <div class="meta">KiCad 9 nightly format</div>
-      <div class="origin">File version 20260206 is newer than installed kicad-cli (9.0.2) — can't render here</div>
+      <div class="origin">Version 20260206 — newer than installed kicad-cli 9.0.2. Tracked.</div>
       <p><span class="badge b-none">incompatible</span></p>
     </div>
 
     <div class="card">
-      <h3>A4000 Rev B (scratje)</h3>
+      <h3>A4000 Rev B (scratje, EAGLE)</h3>
       <div class="meta">EAGLE .brd, not KiCad</div>
       <div class="origin">Needs EAGLE-to-KiCad conversion before we can render</div>
       <p><span class="badge b-none">eagle</span></p>

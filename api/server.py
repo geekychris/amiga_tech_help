@@ -315,6 +315,42 @@ def llm_health() -> dict:
 
 _pdf_pages_cache: Optional[dict] = None
 _kicad_sheets_cache: Optional[dict] = None
+_pdf_xy_cache: Optional[dict] = None
+_chip_map_cache: Optional[dict] = None
+
+
+def _load_chip_map() -> dict:
+    """Load processed/chip_to_refdes_by_model.json — model → chip → refdes.
+
+    Built by `python -m extract.chip_refdes_map`. Used by viewers that need
+    to resolve a chip name (e.g. "Paula") to the board-specific refdes
+    (e.g. U400 on A4000) so they can pan to it.
+    """
+    global _chip_map_cache
+    if _chip_map_cache is not None:
+        return _chip_map_cache
+    import json as _json
+    from pathlib import Path
+    p = Path(__file__).resolve().parent.parent / "processed" / "chip_to_refdes_by_model.json"
+    _chip_map_cache = _json.loads(p.read_text()) if p.exists() else {}
+    return _chip_map_cache
+
+
+def _load_pdf_xy() -> dict:
+    """Lazy-load processed/schematic_refdes_xy.json.
+
+    Built by `python -m extract.pdf_refdes_xy`. Returns
+        {"by_pdf": {pdf: {refdes: [{page, x0,y0,x1,y1, page_w, page_h}]}},
+         "page_sizes": {pdf: [{w, h}, ...]}}
+    """
+    global _pdf_xy_cache
+    if _pdf_xy_cache is not None:
+        return _pdf_xy_cache
+    import json as _json
+    from pathlib import Path
+    p = Path(__file__).resolve().parent.parent / "processed" / "schematic_refdes_xy.json"
+    _pdf_xy_cache = _json.loads(p.read_text()) if p.exists() else {"by_pdf": {}, "page_sizes": {}}
+    return _pdf_xy_cache
 
 
 def _load_pdf_pages() -> dict:
@@ -365,18 +401,25 @@ def schematic_pages(
         raise HTTPException(400, "refdes is required")
     rd = refdes.upper()
 
-    # --- PDF index
+    # --- PDF index (page + optional xy from the text-layer extractor)
     pdf_data = _load_pdf_pages()
     by_model = pdf_data.get("by_model", {})
+    xy_data  = _load_pdf_xy().get("by_pdf", {})
     pdf_matches: list[dict] = []
+
+    def _enrich(hit: dict, m: str) -> dict:
+        xy_hits = xy_data.get(hit["pdf"], {}).get(rd, [])
+        xy = next((h for h in xy_hits if h["page"] == hit["page"]), None)
+        return {**hit, "model": m, **({"xy": xy} if xy else {})}
+
     if model:
         m = model.upper()
         for hit in (by_model.get(m, {}).get(rd) or []):
-            pdf_matches.append({**hit, "model": m})
+            pdf_matches.append(_enrich(hit, m))
     else:
         for m, refmap in by_model.items():
             for hit in (refmap.get(rd) or []):
-                pdf_matches.append({**hit, "model": m})
+                pdf_matches.append(_enrich(hit, m))
 
     # --- KiCad sheet index
     kicad_data = _load_kicad_sheets()
@@ -401,28 +444,150 @@ def schematic_pages(
     }
 
 
+@app.get("/api/chip-map/{model}")
+def chip_map(model: str) -> dict:
+    """Return {chip_name: {refdes, page, pdf, distance}} for one model.
+
+    Use case: NetScope viewer for an A4000 needs to know that "Paula" is
+    refdes U400 on this board so a Paula lookup pans the canvas to U400.
+    The mapping itself is derived from each model's schematic PDF text layer
+    by `extract.chip_refdes_map`.
+    """
+    cm = _load_chip_map()
+    # Match case-insensitively but preserve canonical model code.
+    target = model.upper()
+    for k, v in cm.items():
+        if k.upper() == target:
+            return {"model": k, "by_chip": v}
+    return {"model": model.upper(), "by_chip": {}}
+
+
+@app.get("/api/schematic-xy")
+def schematic_xy(
+    pdf: Optional[str] = None,
+    refdes: Optional[str] = None,
+) -> dict:
+    """Return the refdes-with-coordinates index for one PDF (the common case
+    from the viewer), or the full per-(pdf, refdes) lookup if only `refdes`
+    is given.
+
+      GET /api/schematic-xy?pdf=A4000_Rb.pdf
+        → { by_pdf: { 'A4000_Rb.pdf': { 'U175': [{page,x0,y0,...}, ...] } },
+            page_sizes: { 'A4000_Rb.pdf': [{w,h},...] } }
+
+      GET /api/schematic-xy?refdes=U175
+        → { matches: [{pdf, page, x0,y0,x1,y1, page_w, page_h}, ...] }
+    """
+    data = _load_pdf_xy()
+    if pdf:
+        sub = data.get("by_pdf", {}).get(pdf, {})
+        return {
+            "by_pdf":     {pdf: sub},
+            "page_sizes": {pdf: data.get("page_sizes", {}).get(pdf, [])},
+        }
+    if refdes:
+        rd = refdes.upper()
+        matches: list[dict] = []
+        for fn, refmap in data.get("by_pdf", {}).items():
+            for hit in (refmap.get(rd) or []):
+                matches.append({"pdf": fn, **hit})
+        return {"refdes": rd, "matches": matches}
+    raise HTTPException(400, "supply at least one of pdf or refdes")
+
+
 @app.get("/api/boards")
 def list_boards() -> dict:
-    """Manifest of every cloneable/renderable board for the model picker."""
+    """Manifest of every cloneable/renderable board for the model picker.
+
+    Each entry now also reports `pcb_format_label` / `pcb_renderer` so the
+    UI can show "KiCad 7 sexpr · KiCanvas WebGL" next to each board card and
+    on the viewer header.
+
+    Both kinds of board are returned:
+      - KiCad clones from kicad/_inventory.json (interactive via KiCanvas
+        or SVG fallback)
+      - NetScope amigapcb mirror boards from raw/netscope/latest/index.json
+        (interactive via the canvas viewer at /viewer/board-netscope.html)
+    """
+    import json
+    from pathlib import Path
+    out: list[dict] = []
+
+    root = Path(__file__).resolve().parent.parent
+    inv_path = root / "kicad" / "_inventory.json"
+    if inv_path.exists():
+        inv = json.loads(inv_path.read_text())
+        for b in inv["boards"]:
+            pcbs = b.get("pcbs", [])
+            kicanvas = any(p.get("kicanvas") for p in pcbs)
+            svg_ok = any(p.get("kicad_cli_svg") for p in pcbs)
+            first_pcb = pcbs[0] if pcbs else {}
+            out.append({
+                "kind":             "kicad",
+                "dir":              b["dir"],
+                "model":            b.get("model"),
+                "label":            b.get("label"),
+                "origin":           b.get("origin"),
+                "kicanvas":         kicanvas,
+                "svg":              svg_ok and not kicanvas,
+                "netscope":         False,
+                "pcb":              first_pcb.get("name"),
+                "pcb_version":      first_pcb.get("version"),
+                "pcb_format_label": first_pcb.get("format_label"),
+                "pcb_renderer":     first_pcb.get("renderer"),
+                "url":              None,   # client constructs from kicanvas / svg
+            })
+
+    # NetScope mirror — one entry per board in the mirror's index.json.
+    ns_root = root / "raw" / "netscope" / "latest"
+    ns_index = ns_root / "index.json"
+    if ns_index.exists():
+        # NetScope's board "group" → our model code (matches what the UI
+        # uses for scope filtering).
+        GROUP_TO_MODEL = {
+            "a500": "A500+", "a600": "A600",
+            "a1200": "A1200",
+            "a4000": "A4000", "a4000t": "A4000",
+            "cd32": "CD32",
+            "exp":  "A2000",  # A2386sx bridgeboard
+        }
+        data = json.loads(ns_index.read_text())
+        for b in data.get("data", {}).get("boards", []):
+            bid = b["id"]
+            out.append({
+                "kind":             "netscope",
+                "dir":              bid,
+                "model":            GROUP_TO_MODEL.get(b.get("group"), b.get("group", "?")),
+                "label":            f"{b.get('name','?')} (NetScope)",
+                "origin":           "amigapcb.org via NetScope mirror",
+                "kicanvas":         False,
+                "svg":              False,
+                "netscope":         True,
+                "pcb":              None,
+                "pcb_version":      None,
+                "pcb_format_label": "NetScope raster + parts JSON",
+                "pcb_renderer":     "canvas-netscope",
+                "url":              f"/viewer/board-netscope.html?board={bid}",
+                "info":             b.get("info") or "",
+            })
+    return {"boards": out}
+
+
+@app.get("/api/board-source/{board_dir}")
+def board_source(board_dir: str) -> dict:
+    """Return the full inventory entry for one board — used by the viewer
+    header to show 'Source: <format> · <renderer> · <origin>'.
+    """
     import json
     from pathlib import Path
     inv_path = Path(__file__).resolve().parent.parent / "kicad" / "_inventory.json"
     if not inv_path.exists():
-        return {"boards": []}
+        raise HTTPException(503, "inventory missing — run `python -m kicad._inventory`")
     inv = json.loads(inv_path.read_text())
-    out = []
     for b in inv["boards"]:
-        kicanvas = any(p.get("kicanvas") for p in b.get("pcbs", []))
-        svg_ok = any(p.get("kicad_cli_svg") for p in b.get("pcbs", []))
-        out.append({
-            "dir":       b["dir"],
-            "model":     b.get("model"),
-            "label":     b.get("label"),
-            "kicanvas":  kicanvas,
-            "svg":      svg_ok and not kicanvas,
-            "pcb":       (b["pcbs"][0]["name"] if b.get("pcbs") else None),
-        })
-    return {"boards": out}
+        if b["dir"] == board_dir:
+            return b
+    raise HTTPException(404, f"unknown board {board_dir!r}")
 
 
 @app.get("/api/board-sheets/{board_dir}")

@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# First-run setup, invoked inside the docker container via:
+#
+#   docker compose run --rm setup
+#
+# Re-runnable: each step skips work that's already been done. Step order
+# matches the README's "Setup in detail" section, but tweaked to be
+# friendly to bind-mounted host volumes.
+#
+# Env knobs:
+#   SKIP_CORPUS=1   skip mirror_hertell + mirror_amigawiki + extract.run_hertell
+#                   (just gives you the PCB explorer, no Wordpress knowledge base)
+#   SKIP_EMBED=1    skip the embedding step (still works without it; advise
+#                   degrades to FTS-only)
+#   OLLAMA_URL      where to find the Ollama daemon (default http://spark.local:11434)
+#   EMBED_MODEL     embed model name (default nomic-embed-text)
+set -euo pipefail
+
+cd /app
+
+step() { printf "\n========== %s ==========\n" "$*"; }
+done_if_empty() {
+    # echo "skipping <step>"  if directory has content; "doing" otherwise.
+    local d="$1"
+    [[ -d "$d" && -n "$(ls -A "$d" 2>/dev/null || true)" ]]
+}
+
+# --------------------------------------------------------------------------
+step "Seed the kicad helpers if /app/kicad is a fresh bind mount"
+# The image stashes the helpers at /opt/amiga-stash/kicad. If the host's
+# /srv/amiga/kicad is empty (first run), copy them in. Otherwise leave the
+# existing volume alone — the host owns it from now on.
+if [[ ! -f kicad/_inventory.py ]]; then
+    echo "seeding kicad helpers from /opt/amiga-stash/kicad"
+    mkdir -p kicad
+    cp -a /opt/amiga-stash/kicad/. kicad/
+fi
+ls -la kicad/_inventory.py kicad/_build_svg_cache.py 2>/dev/null | head -2
+
+# --------------------------------------------------------------------------
+step "Vendored runtimes (KiCanvas + pdf.js)"
+if done_if_empty viewer/vendor/pdfjs; then
+    echo "viewer/vendor already populated — skipping setup_vendor.sh"
+else
+    bash scripts/setup_vendor.sh
+fi
+
+# --------------------------------------------------------------------------
+step "KiCad board sources + SVG cache"
+# This script clones the upstream KiCad recreation repos into kicad/<board>/
+# and builds the SVG fallback cache. Idempotent: clone-if-missing.
+bash scripts/setup_kicad.sh
+
+# --------------------------------------------------------------------------
+step "NetScope amigapcb mirror (~212 MB)"
+if done_if_empty raw/netscope; then
+    echo "raw/netscope already populated — skipping"
+else
+    bash crawl/mirror_netscope.sh
+fi
+
+# --------------------------------------------------------------------------
+step "Schematic PDFs + Wordpress corpus"
+if [[ "${SKIP_CORPUS:-0}" == "1" ]]; then
+    echo "SKIP_CORPUS=1 — not crawling the wordpress / amigawiki corpora"
+else
+    if done_if_empty raw/amigawiki; then
+        echo "raw/amigawiki already populated"
+    else
+        bash crawl/mirror_amigawiki_schematics.sh
+    fi
+    if done_if_empty raw/hertell; then
+        echo "raw/hertell already populated"
+    else
+        # The wordpress mirror is the long one (~2.5 GB at 0.5 s/req). Worth
+        # a one-time wait but skippable for "just the PCB explorer" deploys.
+        bash crawl/mirror_hertell.sh
+    fi
+    python3 -m extract.run_hertell || echo "(run_hertell skipped — no fresh mirror)"
+fi
+
+# --------------------------------------------------------------------------
+step "Extract refdes / XY indexes from PDFs"
+python3 -m extract.pdf_refdes        || true
+python3 -m extract.pdf_refdes_pages  || true
+python3 -m extract.pdf_refdes_xy     || true
+python3 -m extract.chip_refdes_map   || true
+
+# --------------------------------------------------------------------------
+step "Build the SQLite knowledge DB + indexes"
+python3 -m api.db                    || true
+python3 -m extract.board_positions   || true
+python3 -m extract.kicad_sheets      || true
+
+# --------------------------------------------------------------------------
+step "Section embeddings (talks to Ollama)"
+if [[ "${SKIP_EMBED:-0}" == "1" ]]; then
+    echo "SKIP_EMBED=1 — skipping"
+elif curl -fsS --max-time 5 "${OLLAMA_URL:-http://spark.local:11434}/api/tags" > /dev/null 2>&1; then
+    python3 -m extract.embed || echo "(embeddings failed; advise will degrade to FTS)"
+else
+    echo "Ollama not reachable at ${OLLAMA_URL:-http://spark.local:11434} — skipping embeddings."
+    echo "  (Set OLLAMA_URL in .env and re-run \`docker compose run --rm setup\` later.)"
+fi
+
+# --------------------------------------------------------------------------
+step "Done"
+echo "Indexes live under /app/processed (host: \$DATA_DIR/processed)"
+echo "Start the web server with:  docker compose up -d web"

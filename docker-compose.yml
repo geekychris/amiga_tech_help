@@ -1,0 +1,63 @@
+# docker compose definition for the amiga_knowledge service.
+#
+# Two services:
+#   web   — the long-running FastAPI uvicorn server
+#   setup — a one-shot container that runs the first-run install script
+#           (clones KiCad sources, mirrors the corpora, builds the indexes).
+#           Invoke with: docker compose run --rm setup
+#
+# Data lives on the HOST under DATA_DIR (default /srv/amiga). Five subdirs
+# are bind-mounted into the container so corpus/index/cache state survives
+# image rebuilds. The viewer/vendor mount is technically optional — the
+# vendored JS is small and could live in the image — but mounting it makes
+# scripts/setup_vendor.sh re-runnable from outside.
+
+services:
+
+  web:
+    build: .
+    image: amiga-knowledge:latest
+    container_name: amiga-knowledge
+    restart: unless-stopped
+    ports:
+      # Default to localhost-only — change to "0.0.0.0:8765:8765" or use a
+      # reverse proxy to expose on the LAN.
+      - "${BIND_ADDR:-127.0.0.1}:${BIND_PORT:-8765}:8765"
+    environment:
+      OLLAMA_URL:  ${OLLAMA_URL:-http://spark.local:11434}
+      CHAT_MODEL:  ${CHAT_MODEL:-llama3.2:latest}
+      EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
+      LOG_LEVEL:   ${LOG_LEVEL:-INFO}
+      KICAD_CLI:   /usr/bin/kicad-cli
+    volumes:
+      - ${DATA_DIR:-/srv/amiga}/raw:/app/raw
+      - ${DATA_DIR:-/srv/amiga}/processed:/app/processed
+      - ${DATA_DIR:-/srv/amiga}/kicad:/app/kicad
+      - ${DATA_DIR:-/srv/amiga}/logs:/app/logs
+      - ${DATA_DIR:-/srv/amiga}/vendor:/app/viewer/vendor
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8765/api/stats"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  setup:
+    image: amiga-knowledge:latest
+    profiles: ["setup"]
+    environment:
+      OLLAMA_URL:  ${OLLAMA_URL:-http://spark.local:11434}
+      EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
+      LOG_LEVEL:   ${LOG_LEVEL:-INFO}
+      KICAD_CLI:   /usr/bin/kicad-cli
+      # If set, the install script skips the heavy corpus mirror. Useful
+      # for "just give me the PCB explorer, don't crawl the wordpress" runs.
+      SKIP_CORPUS: ${SKIP_CORPUS:-0}
+      SKIP_EMBED:  ${SKIP_EMBED:-0}
+    volumes:
+      - ${DATA_DIR:-/srv/amiga}/raw:/app/raw
+      - ${DATA_DIR:-/srv/amiga}/processed:/app/processed
+      - ${DATA_DIR:-/srv/amiga}/kicad:/app/kicad
+      - ${DATA_DIR:-/srv/amiga}/logs:/app/logs
+      - ${DATA_DIR:-/srv/amiga}/vendor:/app/viewer/vendor
+    entrypoint: ["/bin/bash", "/app/scripts/install.sh"]

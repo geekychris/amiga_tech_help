@@ -63,3 +63,120 @@ button.ask-sch {
 }
 button.ask-sch:hover { background:#3a304b; }
 
+/* ============================================================
+ * Destination chooser (shared) — jump-menu.js
+ * ------------------------------------------------------------
+ * Color convention (also used by per-page pill styles):
+ *   cyan   #6cf — PCB / board actions
+ *   tan    #cb9 — schematic actions
+ *   purple #c8c — chip
+ *   orange #fc6 — PDF
+ * ============================================================ */
+.dchip {
+  display: inline-flex; align-items: stretch; vertical-align: middle;
+  margin: 2px 4px 2px 0; border-radius: 4px;
+  border: 1px solid #2a3a4a; overflow: hidden;
+  background: #0f1820;
+  font-family: ui-monospace, Menlo, monospace; font-size: 11px;
+  line-height: 1;
+}
+.dchip button {
+  background: transparent; border: 0; color: inherit;
+  font: inherit; cursor: pointer; padding: 0;
+}
+.dchip-go {
+  padding: 4px 9px;
+  font-weight: 600; color: #6cf;
+  display: inline-flex; align-items: center; gap: 5px;
+}
+.dchip-go:hover { background: #18324a; color: #9df; }
+.dchip-menu {
+  padding: 0 7px;
+  border-left: 1px solid #2a3a4a;
+  color: #aab; font-size: 11px; min-width: 18px;
+}
+.dchip-menu:hover { background: #1a2030; color: #fff; }
+.dchip-menu[aria-expanded="true"] { background: #1a2030; color: #fff; }
+.dchip-cnt { color: #678; font-weight: 400; font-size: 10px; }
+
+/* Variant: refdes — the default, cyan. (rules above apply.) */
+/* Variant: chip — purple. */
+.dchip-chip { border-color: #3a2a4f; background: #1a0f20; }
+.dchip-chip .dchip-go { color: #c8c; }
+.dchip-chip .dchip-go:hover { background: #3a274d; color: #f8f; }
+.dchip-chip .dchip-menu { border-left-color: #3a2a4f; }
+.dchip-chip .dchip-menu:hover { background: #2a1a3a; }
+
+.dchip.unvalidated {
+  background: #2a1a1a; border-color: #4a2a2a;
+  text-decoration: line-through;
+}
+.dchip.unvalidated .dchip-go { color: #c88; }
+
+/* Popover menu opened by the caret. */
+.dchip-pop {
+  min-width: 290px; max-width: 360px;
+  background: #161616; color: #ddd;
+  border: 1px solid #333; border-radius: 6px;
+  padding: 6px;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+  font: 12px system-ui, -apple-system, sans-serif;
+}
+.dchip-pop-title {
+  font-size: 11px; color: #999;
+  padding: 4px 8px 8px; border-bottom: 1px solid #222;
+  margin-bottom: 4px;
+}
+.dchip-pop-title code {
+  color: #6cf; font-family: ui-monospace, Menlo, monospace;
+  background: #0f1820; padding: 0 4px; border-radius: 3px;
+}
+.dchip-opt {
+  display: flex; align-items: flex-start; gap: 10px;
+  width: 100%; text-align: left;
+  background: transparent; color: #ddd; border: 0;
+  padding: 8px 10px; border-radius: 4px; cursor: pointer;
+}
+.dchip-opt:hover:not(.disabled) { background: #1f1f1f; }
+.dchip-opt.disabled {
+  color: #555; cursor: not-allowed; opacity: 0.7;
+}
+.dchip-opt-ic { font-size: 16px; flex-shrink: 0; line-height: 1.1; }
+.dchip-opt-lbl { flex: 1; line-height: 1.35; }
+.dchip-opt-lbl b { font-weight: 600; font-size: 12px; display: block; }
+.dchip-opt-lbl .dchip-sub {
+  color: #888; font-size: 11px; font-weight: 400;
+  display: block; margin-top: 1px;
+}
+.dchip-opt.disabled .dchip-sub { color: #666; font-style: italic; }
+
+/* Per-action accent colors for the menu items. */
+.dchip-opt-pan:hover:not(.disabled)      { background: #18324a; }
+.dchip-opt-pan b                          { color: #9df; }
+.dchip-opt-kicanvas:hover:not(.disabled) { background: #18324a; }
+.dchip-opt-kicanvas b                     { color: #6cf; }
+.dchip-opt-svg:hover:not(.disabled)      { background: #142838; }
+.dchip-opt-svg b                          { color: #69b; }
+.dchip-opt-netscope:hover:not(.disabled) { background: #14322a; }
+.dchip-opt-netscope b                     { color: #6f9; }
+.dchip-opt-sch:hover:not(.disabled)      { background: #2a2334; }
+.dchip-opt-sch b                          { color: #cb9; }
+.dchip-opt-pdf:hover:not(.disabled)      { background: #2a2510; }
+.dchip-opt-pdf b                          { color: #fc6; }
+.dchip-opt.disabled b { color: #666; }
+
+/* A small "click for more" legend, used at the top of result lists. */
+.dchip-legend {
+  display: flex; gap: 14px; flex-wrap: wrap;
+  font-size: 11px; color: #888;
+  padding: 8px 10px; margin-bottom: 10px;
+  background: #161616; border: 1px solid #222; border-radius: 5px;
+}
+.dchip-legend .pair { display: inline-flex; align-items: center; gap: 6px; }
+.dchip-legend code {
+  background: #0f1820; color: #6cf; padding: 1px 6px; border-radius: 3px;
+  font-family: ui-monospace, Menlo, monospace; font-size: 10px;
+}
+.dchip-legend code.chip { background: #1a0f20; color: #c8c; }
+.dchip-legend .ic { font-size: 13px; }
+

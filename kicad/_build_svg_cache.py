@@ -9,6 +9,7 @@ Output:
 """
 from __future__ import annotations
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -17,7 +18,13 @@ from pathlib import Path
 ROOT       = Path(__file__).resolve().parent.parent
 KICAD_DIR  = ROOT / "kicad"
 CACHE_DIR  = KICAD_DIR / "_svg_cache"
-KICAD_CLI  = "/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli"
+# Override with KICAD_CLI env var (Linux: /usr/bin/kicad-cli; the Dockerfile
+# sets PATH so plain "kicad-cli" also works). Default points at the macOS
+# .app bundle so local dev keeps working.
+KICAD_CLI  = os.environ.get(
+    "KICAD_CLI",
+    "/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli",
+)
 
 # PCB view definitions: (view_name, [layers, ...]).
 # kicad-cli emits SVG with all requested layers stacked, which is the closest

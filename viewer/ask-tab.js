@@ -49,7 +49,7 @@ window.AmigaAsk = (function () {
   }
 
   function init(opts) {
-    const { root, input, submit, model, currentBoardDir,
+    const { root, input, submit, model, currentBoardDir, viewerKind, chipMap,
             onJump, onPdfPage, onSwitchBoard, onAskRefdes } = opts;
     let chatModel = localStorage.getItem(LS_KEY) || '';
     let lastResponse = null;
@@ -117,14 +117,11 @@ window.AmigaAsk = (function () {
 
     function buttonsForRefdes(refdes, schPdf) {
       if (!refdes) return '';
-      // PCB jump (current viewer)
-      const pcbBtn = `<button class="ask-jump" data-rd="${esc(refdes)}"
-                       title="pan & highlight on PCB">📍 ${esc(refdes)} on PCB</button>`;
-      // Schematic jump (via /api/schematic-pages)
-      const schBtn = `<button class="ask-sch" data-rd="${esc(refdes)}"
-                       data-pdf="${esc(schPdf || '')}"
-                       title="open schematic at the page that contains ${esc(refdes)}">📐 ${esc(refdes)} on schematic</button>`;
-      return pcbBtn + ' ' + schBtn;
+      if (window.AmigaJumpMenu) {
+        return AmigaJumpMenu.pillHTML({ kind: 'refdes', value: refdes });
+      }
+      // Fallback if jump-menu.js is missing.
+      return `<button class="ask-jump" data-rd="${esc(refdes)}">📍 ${esc(refdes)} on PCB</button>`;
     }
 
     async function render(data, q) {
@@ -190,7 +187,7 @@ window.AmigaAsk = (function () {
         <div class="ask-sources">${sources}</div>
       `;
 
-      // Wire up buttons.
+      // Wire up legacy buttons.
       out.querySelectorAll('button.ask-jump').forEach(b => {
         b.addEventListener('click', () => onJump && onJump(b.dataset.rd));
       });
@@ -203,6 +200,17 @@ window.AmigaAsk = (function () {
       out.querySelectorAll('button.ask-switch').forEach(b => {
         b.addEventListener('click', () => onSwitchBoard && onSwitchBoard(b.dataset.dir, b.dataset.pcb, b.dataset.kind));
       });
+
+      // Wire up the destination chooser on every refdes/chip pill in the Ask output.
+      if (window.AmigaJumpMenu) {
+        AmigaJumpMenu.bindIn(out, {
+          currentBoardDir,
+          modelCode:        model || data.model,
+          viewerKind:       viewerKind || 'kicanvas',
+          chipMap:          chipMap || {},
+          panInCurrentView: onJump,
+        });
+      }
     }
 
     async function doSchematicJump(refdes, pdfHint, model) {

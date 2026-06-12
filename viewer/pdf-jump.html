@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Schematic PDF jump</title>
+<link rel="stylesheet" href="./ask-tab.css">
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: #111; color: #ddd;
+    font: 14px/1.45 system-ui, -apple-system, sans-serif;
+    display: grid;
+    grid-template-rows: auto auto auto 1fr;
+    grid-template-columns: 1fr 360px;
+    grid-template-areas: "header header" "sourceband sourceband" "controls controls" "viewer sidebar";
+  }
+  header {
+    grid-area: header;
+    padding: 8px 16px; border-bottom: 1px solid #333;
+    display: flex; align-items: baseline; gap: 12px;
+  }
+  header a { color: #6cf; font-size: 13px; text-decoration: none; }
+  header h1 { font-size: 14px; margin: 0; font-weight: 600; }
+  header .meta { color: #888; font-size: 12px; }
+  header .pill { background: #1a2a3a; color: #6cf; padding: 2px 8px;
+                 border-radius: 99px; font-size: 11px; font-family: ui-monospace, Menlo, monospace; }
+  header .actions { margin-left: auto; display: flex; gap: 6px; }
+
+  .source-banner {
+    grid-area: sourceband;
+    display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap;
+    padding: 6px 16px; background: #161616;
+    border-bottom: 1px solid #2a2a2a;
+    font-size: 11px; color: #888;
+  }
+  .source-banner b { color: #ccc; font-weight: 600; }
+  .source-banner .src-key { color: #777; text-transform: uppercase; letter-spacing: 0.06em; font-size: 10px; }
+  .source-banner code { color: #9df; background: #0f1820; padding: 0 5px; border-radius: 3px; font-family: ui-monospace, Menlo, monospace; }
+  .source-banner .tier {
+    display: inline-block; padding: 1px 7px; border-radius: 99px;
+    font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
+    background: #332; color: #fc6;
+  }
+
+  #controls {
+    grid-area: controls; padding: 8px 16px; border-bottom: 1px solid #333;
+    display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+  }
+  #controls .lbl { color:#888; font-size:11px; text-transform:uppercase; letter-spacing:0.06em; margin-right:4px; }
+  #controls button, #controls select {
+    background: #222; color: #ddd; border: 1px solid #333;
+    border-radius: 4px; padding: 4px 10px; font-size: 12px; cursor: pointer;
+  }
+  #controls .page-input {
+    width: 50px; background: #222; color: #ddd; border: 1px solid #333;
+    border-radius: 4px; padding: 4px 6px; font-size: 12px;
+    font-family: ui-monospace, Menlo, monospace; text-align: center;
+  }
+  #controls .grow { flex: 1; }
+
+  #viewer-pane {
+    grid-area: viewer; background: #1a1a1a; overflow: hidden; min-width: 0;
+    position: relative; cursor: grab;
+  }
+  #viewer-pane.dragging { cursor: grabbing; }
+  #pdf-host {
+    position: absolute; left: 0; top: 0;
+    transform-origin: 0 0;
+  }
+  #pdf-canvas { display: block; background: #fff; box-shadow: 0 4px 20px rgba(0,0,0,0.6); }
+  #overlay-canvas { display: block; position: absolute; left: 0; top: 0; pointer-events: none; }
+
+  #sidebar { grid-area: sidebar; border-left: 1px solid #333; padding: 16px; overflow-y: auto; }
+  #sidebar h2 {
+    font-size: 11px; margin: 0 0 8px; color: #888; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.06em;
+  }
+  #sidebar h2:not(:first-child) { margin-top: 22px; }
+  .find-form input {
+    width: 100%; box-sizing: border-box;
+    background: #222; color: #ddd; border: 1px solid #333;
+    border-radius: 4px; padding: 7px 10px;
+    font: 13px ui-monospace, Menlo, monospace;
+  }
+  .find-form input:focus { outline: none; border-color: #6cf; }
+  .other-refdes { display: flex; flex-wrap: wrap; gap: 4px; }
+  .other-refdes .rd {
+    display: inline-block; padding: 1px 6px; border-radius: 99px;
+    background: #1a2a3a; color: #6cf; font-family: ui-monospace, Menlo, monospace;
+    font-size: 11px; cursor: pointer; user-select: none;
+  }
+  .other-refdes .rd:hover { background: #234; color: #9df; }
+  #status { color: #888; font-size: 12px; }
+  #zoom-readout {
+    position: absolute; right: 12px; bottom: 12px;
+    background: rgba(0,0,0,0.6); color:#ccc; font-size:11px;
+    padding: 4px 8px; border-radius: 4px; font-family: ui-monospace, Menlo, monospace;
+    pointer-events: none;
+  }
+  .placeholder { color: #555; font-size: 12px; font-style: italic; }
+</style>
+</head>
+<body>
+
+<header>
+  <a id="back" href="./index.html">← Boards</a>
+  <h1 id="title">Schematic PDF</h1>
+  <span class="pill" id="refdes-pill"></span>
+  <span class="meta" id="meta"></span>
+  <div class="actions">
+    <a id="raw-pdf" href="#" target="_blank">Open raw PDF →</a>
+  </div>
+</header>
+
+<div class="source-banner" id="source-banner">
+  <span class="src-key">Source</span>
+  <span class="tier">PDF schematic + text-layer xy index</span>
+  <span id="src-text">resolving…</span>
+</div>
+
+<div id="controls">
+  <button id="prev-page">‹ prev</button>
+  <span class="lbl" style="margin-left:6px;">Page</span>
+  <input type="number" class="page-input" id="page-input" min="1" value="1">
+  <span id="page-total" style="color:#888;font-size:11px;">/ ?</span>
+  <button id="next-page">next ›</button>
+  <span class="lbl" style="margin-left:16px;">Zoom</span>
+  <button id="zoom-out">−</button>
+  <button id="zoom-fit">fit</button>
+  <button id="zoom-100">100%</button>
+  <button id="zoom-in">+</button>
+  <span class="grow"></span>
+  <button id="prev-hit" title="previous match of this refdes">prev hit</button>
+  <button id="next-hit" title="next match of this refdes">next hit</button>
+</div>
+
+<div id="viewer-pane">
+  <div id="pdf-host">
+    <canvas id="pdf-canvas"></canvas>
+    <canvas id="overlay-canvas"></canvas>
+  </div>
+  <div id="zoom-readout">— %</div>
+</div>
+
+<aside id="sidebar">
+  <h2>Find part</h2>
+  <form class="find-form" onsubmit="event.preventDefault(); findRefdes(document.getElementById('inp-find').value)">
+    <input id="inp-find" placeholder="e.g. U175, J352" autocomplete="off">
+  </form>
+  <p id="status">loading PDF…</p>
+
+  <h2>Other hits on this page</h2>
+  <div id="others" class="other-refdes"></div>
+</aside>
+
+<script type="module">
+  import * as pdfjs from './vendor/pdfjs/pdf.min.mjs';
+  pdfjs.GlobalWorkerOptions.workerSrc = './vendor/pdfjs/pdf.worker.min.mjs';
+
+  // ---- URL params --------------------------------------------------------
+  const params = new URLSearchParams(location.search);
+  let pdfName   = params.get('pdf')    || '';
+  let refdes    = (params.get('refdes') || '').toUpperCase();
+  let initialPage = parseInt(params.get('page') || '0', 10) || null;
+  const board   = params.get('board') || '';
+  const model   = params.get('model') || '';
+
+  // PDF path under /raw/. We accept both the bare filename and a full path.
+  const pdfUrl = pdfName.startsWith('/') ? pdfName
+               : `/raw/amigawiki/2026-06-11/pdfs/${encodeURIComponent(pdfName)}`;
+  document.getElementById('raw-pdf').href = pdfUrl + (initialPage ? `#page=${initialPage}` : '');
+  document.getElementById('title').textContent = pdfName || '(no pdf)';
+  document.getElementById('refdes-pill').textContent = refdes || '';
+  document.getElementById('meta').textContent  = board || '';
+
+  if (board) {
+    const a = document.getElementById('back');
+    a.textContent = `← ${board}`;
+    a.href = board.match(/^a4k|a500r|a600r|a1200|cd32|a2386/)
+      ? `./board-netscope.html?board=${encodeURIComponent(board)}`
+      : `./board-svg.html?board=${encodeURIComponent(board)}&view=top`;
+  }
+
+  // ---- state -------------------------------------------------------------
+  let pdf = null;             // PDFDocumentProxy
+  let xyIndex = null;         // {by_pdf: ...} fetched from /api/schematic-xy?pdf=
+  let currentPage = 1;
+  let scale = 1.5;            // CSS px per PDF-pt
+  let tx = 0, ty = 0;
+  let renderTask = null;
+  let currentMatchIndex = 0;  // when refdes has multiple matches in this PDF
+
+  const pane = document.getElementById('viewer-pane');
+  const host = document.getElementById('pdf-host');
+  const canvas  = document.getElementById('pdf-canvas');
+  const overlay = document.getElementById('overlay-canvas');
+  const readout = document.getElementById('zoom-readout');
+  const ctxPdf  = canvas.getContext('2d');
+  const ctxOver = overlay.getContext('2d');
+
+  function applyTransform() {
+    host.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+    readout.textContent = `${Math.round(scale * 100)} %`;
+  }
+
+  function fitToWindow() {
+    if (!canvas.width) return;
+    const r = pane.getBoundingClientRect();
+    const pad = 16;
+    const s = Math.min((r.width - pad*2) / canvas.width, (r.height - pad*2) / canvas.height);
+    scale = s;
+    tx = (r.width - canvas.width * scale) / 2;
+    ty = (r.height - canvas.height * scale) / 2;
+    applyTransform();
+  }
+
+  // ---- pan/zoom ----------------------------------------------------------
+  pane.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const r = pane.getBoundingClientRect();
+    const mx = e.clientX - r.left, my = e.clientY - r.top;
+    const factor = e.deltaY < 0 ? 1.15 : (1 / 1.15);
+    const newScale = Math.max(0.05, Math.min(20, scale * factor));
+    tx = mx - (mx - tx) * (newScale / scale);
+    ty = my - (my - ty) * (newScale / scale);
+    scale = newScale;
+    applyTransform();
+  }, { passive: false });
+  let dragging = false, sx = 0, sy = 0, stx = 0, sty = 0;
+  pane.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    dragging = true; sx = e.clientX; sy = e.clientY; stx = tx; sty = ty;
+    pane.classList.add('dragging');
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    tx = stx + (e.clientX - sx);
+    ty = sty + (e.clientY - sy);
+    applyTransform();
+  });
+  window.addEventListener('mouseup', () => { dragging = false; pane.classList.remove('dragging'); });
+  window.addEventListener('resize', fitToWindow);
+
+  document.getElementById('zoom-in').onclick   = () => { scale *= 1.3; applyTransform(); };
+  document.getElementById('zoom-out').onclick  = () => { scale /= 1.3; applyTransform(); };
+  document.getElementById('zoom-fit').onclick  = fitToWindow;
+  document.getElementById('zoom-100').onclick  = () => { scale = 1; applyTransform(); };
+  document.getElementById('prev-page').onclick = () => goToPage(currentPage - 1);
+  document.getElementById('next-page').onclick = () => goToPage(currentPage + 1);
+  document.getElementById('page-input').addEventListener('change', (e) => {
+    goToPage(parseInt(e.target.value, 10));
+  });
+  document.getElementById('prev-hit').onclick  = () => stepHit(-1);
+  document.getElementById('next-hit').onclick  = () => stepHit(+1);
+
+  async function goToPage(n) {
+    if (!pdf || n < 1 || n > pdf.numPages) return;
+    currentPage = n;
+    document.getElementById('page-input').value = n;
+    await renderPage(n);
+    refreshOverlay();
+    fitToWindow();
+    populateOthersOnPage();
+  }
+
+  function stepHit(d) {
+    const hits = (refdes && xyIndex?.by_pdf?.[pdfName]?.[refdes]) || [];
+    if (!hits.length) return;
+    currentMatchIndex = (currentMatchIndex + d + hits.length) % hits.length;
+    const h = hits[currentMatchIndex];
+    goToPage(h.page).then(() => refreshOverlay());
+  }
+
+  async function renderPage(n) {
+    if (renderTask) { renderTask.cancel(); renderTask = null; }
+    const page = await pdf.getPage(n);
+    // High-DPI render: use viewport scale 1.5 (≈110 DPI from 72-pt baseline)
+    // and let CSS-side `scale` handle further zoom without re-rasterising.
+    const RENDER_SCALE = 1.5;
+    const viewport = page.getViewport({ scale: RENDER_SCALE });
+    canvas.width = Math.ceil(viewport.width);
+    canvas.height = Math.ceil(viewport.height);
+    overlay.width = canvas.width;
+    overlay.height = canvas.height;
+    overlay.style.width = canvas.width + 'px';
+    overlay.style.height = canvas.height + 'px';
+    canvas.style.width = canvas.width + 'px';
+    canvas.style.height = canvas.height + 'px';
+    renderTask = page.render({ canvasContext: ctxPdf, viewport });
+    await renderTask.promise;
+    renderTask = null;
+    // Store scale so the overlay knows how to translate PDF-pt → canvas-px.
+    canvas.__renderScale = RENDER_SCALE;
+  }
+
+  function refreshOverlay() {
+    ctxOver.clearRect(0, 0, overlay.width, overlay.height);
+    if (!xyIndex || !refdes) return;
+    const hits = xyIndex.by_pdf?.[pdfName]?.[refdes] || [];
+    const onThisPage = hits.filter(h => h.page === currentPage);
+    if (!onThisPage.length) return;
+    const s = canvas.__renderScale || 1.5;
+    // Pulse animation via requestAnimationFrame.
+    let t0 = performance.now();
+    function pulse(now) {
+      if (currentPage !== document.getElementById('page-input').valueAsNumber) return;
+      ctxOver.clearRect(0, 0, overlay.width, overlay.height);
+      const phase = ((now - t0) % 1500) / 1500;
+      const alpha = 0.4 + 0.5 * Math.abs(Math.sin(phase * Math.PI));
+      for (const h of onThisPage) {
+        const x = h.x0 * s, y = h.y0 * s;
+        const w = (h.x1 - h.x0) * s, hgt = (h.y1 - h.y0) * s;
+        // Big surrounding highlight box (margin around the text).
+        const M = Math.max(w, hgt) * 1.2 + 12;
+        const bx = x + w/2 - M, by = y + hgt/2 - M;
+        ctxOver.strokeStyle = `rgba(255,204,102,${alpha})`;
+        ctxOver.lineWidth = 3;
+        ctxOver.beginPath();
+        ctxOver.rect(bx, by, M*2, M*2);
+        ctxOver.stroke();
+        // Inner text-box (tight).
+        ctxOver.fillStyle = `rgba(255,204,102,0.18)`;
+        ctxOver.fillRect(x - 2, y - 2, w + 4, hgt + 4);
+        ctxOver.strokeStyle = '#fc6';
+        ctxOver.lineWidth = 1.5;
+        ctxOver.strokeRect(x - 2, y - 2, w + 4, hgt + 4);
+      }
+      if (currentPage === parseInt(document.getElementById('page-input').value, 10)) {
+        requestAnimationFrame(pulse);
+      }
+    }
+    requestAnimationFrame(pulse);
+  }
+
+  function populateOthersOnPage() {
+    const host = document.getElementById('others');
+    host.innerHTML = '';
+    if (!xyIndex) return;
+    const pdfRefs = xyIndex.by_pdf?.[pdfName] || {};
+    const onPage = [];
+    for (const [r, hits] of Object.entries(pdfRefs)) {
+      for (const h of hits) if (h.page === currentPage) { onPage.push(r); break; }
+    }
+    onPage.sort((a, b) => {
+      // Sort by letter then number.
+      const ma = a.match(/^([A-Z]+)(\d+)$/), mb = b.match(/^([A-Z]+)(\d+)$/);
+      if (!ma || !mb) return a.localeCompare(b);
+      if (ma[1] !== mb[1]) return ma[1].localeCompare(mb[1]);
+      return parseInt(ma[2]) - parseInt(mb[2]);
+    });
+    for (const r of onPage) {
+      const el = document.createElement('span');
+      el.className = 'rd';
+      el.textContent = r;
+      el.onclick = () => findRefdes(r);
+      host.appendChild(el);
+    }
+  }
+
+  // ---- jump to refdes ----------------------------------------------------
+  window.findRefdes = async function (r) {
+    if (!r) return;
+    r = r.toUpperCase().trim();
+    refdes = r;
+    document.getElementById('refdes-pill').textContent = r;
+    document.getElementById('inp-find').value = r;
+    const url = new URL(location.href);
+    url.searchParams.set('refdes', r);
+    history.replaceState(null, '', url);
+    const hits = xyIndex?.by_pdf?.[pdfName]?.[r] || [];
+    document.getElementById('status').innerHTML =
+      hits.length ? `<b style="color:#9df">${r}</b> found at ${hits.length} location${hits.length>1?'s':''} in this PDF.`
+                  : `<span style="color:#fa8">${r} not in text-layer index for this PDF</span>`;
+    if (!hits.length) return;
+    currentMatchIndex = 0;
+    await goToPage(hits[0].page);
+    // After the page is up, pan so the hit centroid sits in the middle.
+    const s = canvas.__renderScale || 1.5;
+    const h = hits[0];
+    const cx = ((h.x0 + h.x1) / 2) * s;
+    const cy = ((h.y0 + h.y1) / 2) * s;
+    const r2 = pane.getBoundingClientRect();
+    // Pick a comfortable zoom (so the highlight box is well-visible).
+    scale = Math.max(scale, 1.2);
+    tx = r2.width / 2  - cx * scale;
+    ty = r2.height / 2 - cy * scale;
+    applyTransform();
+    refreshOverlay();
+  };
+
+  // ---- bootstrap ---------------------------------------------------------
+  (async function bootstrap() {
+    if (!pdfName) {
+      document.getElementById('status').textContent = 'no ?pdf= parameter supplied';
+      return;
+    }
+    document.getElementById('src-text').innerHTML =
+      `<b>${pdfName}</b> · rendered by <code>pdf.js ${pdfjs.version || ''}</code> · refdes from text-layer extractor`;
+
+    try {
+      const idx = await fetch(`/api/schematic-xy?pdf=${encodeURIComponent(pdfName)}`).then(r => r.json());
+      xyIndex = idx;
+    } catch (e) {
+      console.warn('xy index fetch failed', e);
+      xyIndex = { by_pdf: {} };
+    }
+
+    try {
+      pdf = await pdfjs.getDocument(pdfUrl).promise;
+    } catch (e) {
+      document.getElementById('status').innerHTML =
+        `<span style="color:#fa8">PDF load failed: ${e.message}</span>`;
+      return;
+    }
+    document.getElementById('page-total').textContent = `/ ${pdf.numPages}`;
+    document.getElementById('page-input').max = pdf.numPages;
+
+    // Decide initial page: explicit param > first hit for refdes > 1.
+    if (!initialPage && refdes) {
+      const hits = xyIndex.by_pdf?.[pdfName]?.[refdes] || [];
+      if (hits.length) initialPage = hits[0].page;
+    }
+    initialPage = initialPage || 1;
+    await goToPage(initialPage);
+
+    // After first render, if we have a refdes, centre on it.
+    if (refdes) findRefdes(refdes);
+    else {
+      document.getElementById('status').textContent =
+        `Loaded ${pdfName} — ${pdf.numPages} pages. Type a refdes in the box to jump.`;
+    }
+  })();
+</script>
+
+</body>
+</html>

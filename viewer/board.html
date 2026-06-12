@@ -12,10 +12,11 @@
     background: #111; color: #ddd;
     font: 14px/1.45 system-ui, -apple-system, sans-serif;
     display: grid;
-    grid-template-rows: auto 1fr;
+    grid-template-rows: auto auto 1fr;
     grid-template-columns: 1fr 420px;
-    grid-template-areas: "header header" "viewer sidebar";
+    grid-template-areas: "header header" "sourceband sourceband" "viewer sidebar";
   }
+  .source-banner { grid-area: sourceband; }
   header {
     grid-area: header;
     padding: 8px 16px; border-bottom: 1px solid #333;
@@ -60,18 +61,6 @@
     background: #243; color: #6f9; border: 1px solid #353;
     border-radius: 4px; padding: 6px 10px; font-size: 12px; cursor: pointer;
   }
-  .pill {
-    display: inline-block; padding: 2px 7px; margin: 2px 4px 2px 0;
-    border-radius: 99px; background: #1a2a3a; color: #6cf;
-    font-family: ui-monospace, Menlo, monospace; font-size: 11px;
-    cursor: pointer; user-select: none;
-  }
-  .pill:hover { background: #234; color: #9df; }
-  .pill.unvalidated {
-    background: #2a1a1a; color: #c88;
-    text-decoration: line-through; opacity: 0.65;
-  }
-  .pill.unvalidated:hover { color: #d99; opacity: 1; }
   .validation {
     display: inline-block; padding: 1px 6px; margin-left: 6px;
     border-radius: 99px; font-size: 10px;
@@ -89,43 +78,7 @@
   .hit .meta { font-size: 11px; color: #777; margin-top: 6px; display:flex; gap:10px; }
   .hit a   { color: #6cf; text-decoration: none; }
   .hit a:hover { text-decoration: underline; }
-  .hit-pills { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 5px; }
-  .hit-pill-pair { display: inline-flex; border-radius: 4px; overflow: hidden; border: 1px solid #2a3a4a; }
-  .hit-pill-pair .label {
-    background: #0f1820; color: #888; padding: 3px 7px;
-    font-family: ui-monospace, Menlo, monospace; font-size: 11px;
-    border-right: 1px solid #2a3a4a;
-  }
-  .hit-jump, .hit-sch {
-    padding: 3px 9px; font-family: ui-monospace, Menlo, monospace;
-    font-size: 11px; cursor: pointer; user-select: none; font-weight: 600;
-  }
-  .hit-jump { background: #1a2a3a; color: #6cf; }
-  .hit-sch  { background: #2a2334; color: #cb9; border-left: 1px solid #2a3a4a; }
-  .hit-jump:hover { background: #234; color: #9df; }
-  .hit-sch:hover  { background: #3a304b; color: #fc6; }
-  .hit-chip-link, .hit-chip {
-    display: inline-block; padding: 3px 9px; border-radius: 4px;
-    font-family: ui-monospace, Menlo, monospace; font-size: 11px;
-    user-select: none; font-weight: 600;
-  }
-  .hit-chip-link {
-    background: #2a1a3a; color: #c8c; cursor: pointer;
-    border: 1px solid #3a2a4f;
-  }
-  .hit-chip-link:hover { background: #3a274d; color: #f8f; border-color: #5a3f7a; }
-  .hit-chip { background: #1a1a1a; color: #777; cursor: default; border: 1px solid #2a2a2a; }
-  .hit-pills .cnt { color: #888; margin-left: 5px; font-size: 10px; font-weight: 400; }
-  .hit-legend {
-    display: flex; gap: 10px; flex-wrap: wrap;
-    font-size: 11px; color: #888; margin-bottom: 10px;
-    padding: 8px 10px; background: #161616; border-radius: 5px;
-    border: 1px solid #222;
-  }
-  .hit-legend code { color: #aaa; }
-  .hit-legend .key { color: #6cf; font-weight: 600; }
-  .hit-legend .key.sch { color: #cb9; }
-  .hit-legend .key.chip { color: #c8c; }
+  .hit-pills { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
   .chip-action-card {
     display: flex; align-items: center; gap: 12px;
     width: 100%; margin-top: 10px; padding: 12px 14px;
@@ -138,13 +91,33 @@
     border-color: #6fc; background: linear-gradient(135deg, #3a274d 0%, #234 100%);
   }
   .chip-action-card strong { color: #cdd; }
-  .pill.chip-pill { cursor: pointer; }
-  .pill.chip-pill:hover { background: #3a274d; color: #f8f; }
   .placeholder { color: #555; font-size: 12px; font-style: italic; }
   mark { background: #553; color: #ffc; padding: 0 2px; border-radius: 2px; }
   .scope { color: #888; font-size: 11px; margin-left: 6px; }
   #selected code { color: #6cf; }
+
+  /* Source-type banner — shown directly under the header on every viewer. */
+  .source-banner {
+    display: flex; gap: 14px; align-items: baseline; flex-wrap: wrap;
+    padding: 6px 16px; background: #161616;
+    border-bottom: 1px solid #2a2a2a;
+    font-size: 11px; color: #888;
+    grid-column: 1 / -1;
+  }
+  .source-banner b { color: #ccc; font-weight: 600; }
+  .source-banner .src-key { color: #777; text-transform: uppercase; letter-spacing: 0.06em; font-size: 10px; }
+  .source-banner code { color: #9df; background: #0f1820; padding: 0 5px; border-radius: 3px; font-family: ui-monospace, Menlo, monospace; }
+  .source-banner .tier {
+    display: inline-block; padding: 1px 7px; border-radius: 99px;
+    font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
+  }
+  .source-banner .tier-1 { background: #143;    color: #6f9; }   /* interactive */
+  .source-banner .tier-2 { background: #143352; color: #6cf; }   /* svg fallback */
+  .source-banner .tier-3 { background: #332;    color: #fc6; }   /* PDF/PNG schematic */
+  .source-banner .tier-?  { background: #322;   color: #fa8; }   /* unknown */
 </style>
+</head>
+<body></style>
 </head>
 <body>
 
@@ -154,6 +127,12 @@
   <span class="meta" id="meta"></span>
   <span class="live" id="live-status" title="If lit, clicks on the board view trigger lookups">selection relay: …</span>
 </header>
+
+<div class="source-banner" id="source-banner">
+  <span class="src-key">Source</span>
+  <span class="tier tier-?" id="src-tier">checking…</span>
+  <span id="src-text">resolving board source…</span>
+</div>
 
 <div id="viewer-pane">
   <kicanvas-embed id="kc" controls="full"></kicanvas-embed>
@@ -226,9 +205,13 @@
   document.getElementById('meta').textContent  = file;
 
   const BOARD_TO_MODEL = {
-    'amiga2000-rev6.2': 'A2000',
-    'reamiga-3000':     'A3000',
-    'a4000-revB':       'A4000',
+    'amiga2000-rev6.2':          'A2000',
+    'reamiga-3000':              'A3000',
+    'ramixx500':                 'A500+',
+    'a600reborn':                'A600',
+    'a4000-revB':                'A4000',
+    'a4000-acill':               'A4000',
+    'bleullama-amigaschematics': 'various',
   };
   const modelCode = BOARD_TO_MODEL[board] || null;
   document.getElementById('scope-label').textContent = modelCode ? ` (scoped to ${modelCode})` : '';
@@ -257,29 +240,23 @@
       pills.classList.remove('placeholder');
       const parts = [];
       for (const c of (s.top_chips || []).slice(0, 8)) {
-        // Chip pills in the corpus section also act as schematic jumps when
-        // a sheet exists for the current board.
-        parts.push(`<span class="pill chip-pill" data-kind="chip" data-q="${esc(c.chip)}" title="click to look up; if a sheet exists for this board, opens it too">${esc(c.chip)} ·${c.n}</span>`);
+        parts.push(AmigaJumpMenu.pillHTML({ kind: 'chip', value: c.chip, count: c.n }));
       }
       for (const r of (s.top_refdes || []).slice(0, 16)) {
-        const cls = r.validated ? 'pill' : 'pill unvalidated';
-        const title = r.validated
-          ? `in ${r.schematics} schematic PDF(s)`
-          : 'not present in any AmigaWiki schematic — likely a false positive';
-        parts.push(`<span class="${cls}" data-kind="refdes" data-q="${esc(r.refdes)}" title="${esc(title)}">${esc(r.refdes)} ·${r.n}</span>`);
+        parts.push(AmigaJumpMenu.pillHTML({
+          kind: 'refdes', value: r.refdes, count: r.n,
+          validated: r.validated,
+          title: r.validated
+            ? `${r.refdes} — in ${r.schematics} schematic PDF(s)`
+            : `${r.refdes} — not present in any AmigaWiki schematic (likely a false positive)`,
+        }));
       }
       pills.innerHTML = parts.join('');
-      pills.addEventListener('click', e => {
-        const t = e.target.closest('.pill');
-        if (!t) return;
-        const kind = t.dataset.kind;
-        const q    = t.dataset.q;
-        // Chip pill: if this board has a dedicated sheet, open it. Always
-        // run the lookup too so the results panel populates.
-        if (kind === 'chip') {
-          openSheetForChip(q);   // no-op if not available
-        }
-        doLookup(kind, q);
+      AmigaJumpMenu.bindIn(pills, jumpMenuCtx());
+      // Clicking a pill body still populates the Lookup tab.
+      pills.querySelectorAll('.dchip-go').forEach(el => {
+        const chip = el.closest('.dchip');
+        el.addEventListener('click', () => doLookup(chip.dataset.kind, chip.dataset.value), { capture: false });
       });
     } catch (e) {
       document.getElementById('pills').textContent = 'API unreachable: ' + e.message;
@@ -415,36 +392,26 @@
 
   function renderHits(container, hits, withSnippet) {
     const legend = `
-      <div class="hit-legend">
-        Click any pill to navigate:
-        <span><span class="key">U200</span> = pan to part on the PCB</span>
-        <span><span class="key sch">Sch</span> = open the schematic sheet at that part</span>
-        <span><span class="key chip">Paula</span> = jump straight to that chip's schematic sheet (if available)</span>
+      <div class="dchip-legend">
+        <span class="pair">Click a pill body to <b style="color:#9df;">📍 pan this view</b>.</span>
+        <span class="pair">Click <span class="ic">▾</span> to pick a destination:</span>
+        <span class="pair"><span class="ic">🎯</span>Interactive PCB</span>
+        <span class="pair"><span class="ic">🖼</span>SVG PCB</span>
+        <span class="pair"><span class="ic">📐</span>KiCad schematic</span>
+        <span class="pair"><span class="ic">📄</span>AmigaWiki PDF</span>
       </div>`;
 
     const html = hits.map(r => {
       const snippet = withSnippet && r.snippet ? `<div class="sn">${r.snippet}</div>` : '';
       const scoreOrRank = withSnippet ? `rank ${(r.rank||0).toFixed(2)}` : `score ${r.score}`;
 
-      // Each refdes pill is split into two clearly-labelled buttons.
-      const rdPills = (r.refdes || []).slice(0, 12).map(p => `
-        <span class="hit-pill-pair" title="${esc(p.refdes)} mentioned ${p.cnt}× in this section">
-          <span class="hit-jump" data-rd="${esc(p.refdes)}"
-                title="pan PCB to ${esc(p.refdes)}">${esc(p.refdes)}<span class="cnt">${p.cnt}×</span></span><span
-                class="hit-sch" data-rd="${esc(p.refdes)}"
-                title="open the schematic sheet containing ${esc(p.refdes)}">Sch</span>
-        </span>`).join('');
+      const rdPills = (r.refdes || []).slice(0, 12).map(p =>
+        AmigaJumpMenu.pillHTML({ kind: 'refdes', value: p.refdes, count: p.cnt })
+      ).join('');
 
-      // Chip pills are clickable when a sheet exists on this board for the chip.
-      const chipPills = (r.chips || []).slice(0, 6).map(p => {
-        const canJump = availableChips.has(p.chip);
-        const klass = canJump ? 'hit-chip-link' : 'hit-chip';
-        const tip = canJump
-          ? `open the ${esc(p.chip)} schematic sheet for this board`
-          : `${esc(p.chip)} mentioned ${p.cnt}× — no dedicated sheet on this board`;
-        const tag = canJump ? '→ Sch' : '';
-        return `<span class="${klass}" data-chip="${esc(p.chip)}" title="${tip}">${esc(p.chip)}<span class="cnt">${p.cnt}×</span>${tag ? '<span class="cnt" style="color:#cb9">' + tag + '</span>' : ''}</span>`;
-      }).join('');
+      const chipPills = (r.chips || []).slice(0, 6).map(p =>
+        AmigaJumpMenu.pillHTML({ kind: 'chip', value: p.chip, count: p.cnt })
+      ).join('');
 
       const pillBox = (rdPills || chipPills)
         ? `<div class="hit-pills">${rdPills}${chipPills}</div>`
@@ -463,15 +430,18 @@
       `;
     }).join('');
     container.innerHTML = `<div class="placeholder" style="margin-bottom:8px; font-style:normal;">${hits.length} hits</div>${legend}${html}`;
-    container.querySelectorAll('.hit-jump').forEach(el => {
-      el.addEventListener('click', () => jumpToRefdes(el.dataset.rd));
-    });
-    container.querySelectorAll('.hit-sch').forEach(el => {
-      el.addEventListener('click', () => jumpToSchematic(el.dataset.rd));
-    });
-    container.querySelectorAll('.hit-chip-link').forEach(el => {
-      el.addEventListener('click', () => openSheetForChip(el.dataset.chip));
-    });
+    AmigaJumpMenu.bindIn(container, jumpMenuCtx());
+  }
+
+  function jumpMenuCtx() {
+    return {
+      currentBoardDir:  board,
+      modelCode,
+      viewerKind:       'kicanvas',
+      chipMap:          chipToSheet,
+      panInCurrentView: jumpToRefdes,
+      onChipDefault:    openSheetForChip,
+    };
   }
 
   // ---- schematic jump (KiCad sheet first, PDF fallback) ------------------
@@ -560,8 +530,52 @@
     }
   }
 
+  // ---- source banner ------------------------------------------------------
+  async function loadSourceBanner() {
+    try {
+      const r = await fetch(`/api/board-source/${encodeURIComponent(board)}`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const d = await r.json();
+      const pcb = (d.pcbs || []).find(p => p.name === file) || (d.pcbs || [])[0] || {};
+      const tier = pcb.renderer === 'kicanvas-webgl' ? 1
+                 : pcb.renderer === 'kicad-cli-svg'  ? 2
+                 : '?';
+      const t = document.getElementById('src-tier');
+      const x = document.getElementById('src-text');
+      t.className = `tier tier-${tier}`;
+      t.textContent = pcb.renderer === 'kicanvas-webgl' ? 'interactive'
+                    : pcb.renderer === 'kicad-cli-svg'  ? 'svg fallback'
+                    : 'unrenderable';
+      x.innerHTML = `<b>${esc(d.label || d.dir)}</b> · `
+                  + `<code>${esc(pcb.name || '?')}</code> · `
+                  + `${esc(pcb.format_label || 'format unknown')} · `
+                  + `renderer <code>${esc(pcb.renderer || 'none')}</code>`
+                  + (d.origin ? ` · ${esc(d.origin)}` : '');
+    } catch (e) {
+      document.getElementById('src-text').textContent = 'could not resolve source: ' + e.message;
+    }
+  }
+  loadSourceBanner();
+
   // ---- bootstrap ----------------------------------------------------------
   loadPills();
+
+  // If the page was opened with ?refdes=U200, pan & highlight on KiCanvas load.
+  const initialRefdes = params.get('refdes');
+  if (initialRefdes) {
+    embed.addEventListener('kicanvas:viewer-ready', () => {
+      // The board sexpr can take a moment to fully index; retry a few times.
+      let tries = 0;
+      (function tryJump() {
+        const ok = window.AmigaKiCanvasRelay && window.AmigaKiCanvasRelay.jumpToRefdes(embed, initialRefdes);
+        if (!ok && ++tries < 20) return setTimeout(tryJump, 200);
+        if (ok) {
+          activateTab('lookup');
+          doLookup('refdes', initialRefdes);
+        }
+      })();
+    }, { once: true });
+  }
 
   // Initialise Ask tab once ask-tab.js loads.
   function initAsk() {
@@ -572,6 +586,8 @@
       submit: document.getElementById('ask-submit'),
       model: modelCode,
       currentBoardDir: board,
+      viewerKind: 'kicanvas',
+      chipMap: chipToSheet,
       onJump: jumpToRefdes,
       onPdfPage: openPdf,
       onSwitchBoard: switchBoard,
@@ -582,6 +598,7 @@
 
 <!-- Order: relay first (it sets up listeners), then KiCanvas which dispatches them. -->
 <script src="./kicanvas-relay.js"></script>
+<script src="./jump-menu.js"></script>
 <script src="./ask-tab.js"></script>
 <script type="module" src="./vendor/kicanvas.js"></script>
 
