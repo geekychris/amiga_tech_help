@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Board viewer</title>
+<link rel="stylesheet" href="./ask-tab.css">
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: #111; color: #ddd;
+    font: 14px/1.45 system-ui, -apple-system, sans-serif;
+    display: grid;
+    grid-template-rows: auto 1fr;
+    grid-template-columns: 1fr 420px;
+    grid-template-areas: "header header" "viewer sidebar";
+  }
+  header {
+    grid-area: header;
+    padding: 8px 16px; border-bottom: 1px solid #333;
+    display: flex; align-items: baseline; gap: 12px;
+  }
+  header a { color: #6cf; font-size: 13px; text-decoration: none; }
+  header h1 { font-size: 14px; margin: 0; font-weight: 600; }
+  header .meta { color: #888; font-size: 12px; }
+  header .live {
+    margin-left: auto; font-size: 11px;
+    background: #142; color: #6f9; padding: 2px 8px; border-radius: 99px;
+  }
+  #viewer-pane { grid-area: viewer; background: #181818; min-width: 0; }
+  kicanvas-embed { width: 100%; height: 100%; display: block; }
+  #sidebar {
+    grid-area: sidebar; border-left: 1px solid #333;
+    padding: 16px; overflow-y: auto;
+  }
+  #sidebar h2 {
+    font-size: 11px; margin: 0 0 8px; color: #888; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.06em;
+  }
+  #sidebar h2:not(:first-child) { margin-top: 22px; }
+
+  /* tabs */
+  .tabs { display:flex; gap:0; margin-bottom:12px; border-bottom:1px solid #333; }
+  .tabs button {
+    background:transparent; color:#888; border:none; padding:8px 14px;
+    cursor:pointer; font-size:13px; border-bottom:2px solid transparent;
+  }
+  .tabs button.active { color:#6cf; border-bottom-color:#6cf; }
+  .tab-pane { display:none; }
+  .tab-pane.active { display:block; }
+
+  .lookup-form { display: flex; gap: 6px; align-items: center; }
+  .lookup-form input {
+    flex: 1; background: #222; color: #ddd; border: 1px solid #333;
+    border-radius: 4px; padding: 6px 8px; font: 13px ui-monospace, Menlo, monospace;
+  }
+  .lookup-form input:focus { outline: none; border-color: #6cf; }
+  .lookup-form button {
+    background: #243; color: #6f9; border: 1px solid #353;
+    border-radius: 4px; padding: 6px 10px; font-size: 12px; cursor: pointer;
+  }
+  .pill {
+    display: inline-block; padding: 2px 7px; margin: 2px 4px 2px 0;
+    border-radius: 99px; background: #1a2a3a; color: #6cf;
+    font-family: ui-monospace, Menlo, monospace; font-size: 11px;
+    cursor: pointer; user-select: none;
+  }
+  .pill:hover { background: #234; color: #9df; }
+  .pill.unvalidated {
+    background: #2a1a1a; color: #c88;
+    text-decoration: line-through; opacity: 0.65;
+  }
+  .pill.unvalidated:hover { color: #d99; opacity: 1; }
+  .validation {
+    display: inline-block; padding: 1px 6px; margin-left: 6px;
+    border-radius: 99px; font-size: 10px;
+    font-family: ui-monospace, Menlo, monospace;
+  }
+  .v-ok { background: #142; color: #6f9; }
+  .v-bad { background: #322; color: #fa8; }
+  .hit {
+    background: #1a1a1a; border: 1px solid #2a2a2a; border-radius: 5px;
+    padding: 10px; margin-bottom: 8px;
+  }
+  .hit .ti { font-weight: 600; font-size: 13px; color: #ddd; }
+  .hit .h  { font-size: 11px; color: #888; margin: 2px 0 6px; }
+  .hit .sn { font-size: 12px; color: #bbb; line-height: 1.5; }
+  .hit .meta { font-size: 11px; color: #777; margin-top: 6px; display:flex; gap:10px; }
+  .hit a   { color: #6cf; text-decoration: none; }
+  .hit a:hover { text-decoration: underline; }
+  .hit-pills { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 5px; }
+  .hit-pill-pair { display: inline-flex; border-radius: 4px; overflow: hidden; border: 1px solid #2a3a4a; }
+  .hit-pill-pair .label {
+    background: #0f1820; color: #888; padding: 3px 7px;
+    font-family: ui-monospace, Menlo, monospace; font-size: 11px;
+    border-right: 1px solid #2a3a4a;
+  }
+  .hit-jump, .hit-sch {
+    padding: 3px 9px; font-family: ui-monospace, Menlo, monospace;
+    font-size: 11px; cursor: pointer; user-select: none; font-weight: 600;
+  }
+  .hit-jump { background: #1a2a3a; color: #6cf; }
+  .hit-sch  { background: #2a2334; color: #cb9; border-left: 1px solid #2a3a4a; }
+  .hit-jump:hover { background: #234; color: #9df; }
+  .hit-sch:hover  { background: #3a304b; color: #fc6; }
+  .hit-chip-link, .hit-chip {
+    display: inline-block; padding: 3px 9px; border-radius: 4px;
+    font-family: ui-monospace, Menlo, monospace; font-size: 11px;
+    user-select: none; font-weight: 600;
+  }
+  .hit-chip-link {
+    background: #2a1a3a; color: #c8c; cursor: pointer;
+    border: 1px solid #3a2a4f;
+  }
+  .hit-chip-link:hover { background: #3a274d; color: #f8f; border-color: #5a3f7a; }
+  .hit-chip { background: #1a1a1a; color: #777; cursor: default; border: 1px solid #2a2a2a; }
+  .hit-pills .cnt { color: #888; margin-left: 5px; font-size: 10px; font-weight: 400; }
+  .hit-legend {
+    display: flex; gap: 10px; flex-wrap: wrap;
+    font-size: 11px; color: #888; margin-bottom: 10px;
+    padding: 8px 10px; background: #161616; border-radius: 5px;
+    border: 1px solid #222;
+  }
+  .hit-legend code { color: #aaa; }
+  .hit-legend .key { color: #6cf; font-weight: 600; }
+  .hit-legend .key.sch { color: #cb9; }
+  .hit-legend .key.chip { color: #c8c; }
+  .chip-action-card {
+    display: flex; align-items: center; gap: 12px;
+    width: 100%; margin-top: 10px; padding: 12px 14px;
+    background: linear-gradient(135deg, #2a1a3a 0%, #1a2a3a 100%);
+    border: 1px solid #4a3a5f; border-radius: 6px;
+    color: #ddd; font-family: inherit; font-size: 13px; text-align: left;
+    cursor: pointer; transition: all 0.15s;
+  }
+  .chip-action-card:hover {
+    border-color: #6fc; background: linear-gradient(135deg, #3a274d 0%, #234 100%);
+  }
+  .chip-action-card strong { color: #cdd; }
+  .pill.chip-pill { cursor: pointer; }
+  .pill.chip-pill:hover { background: #3a274d; color: #f8f; }
+  .placeholder { color: #555; font-size: 12px; font-style: italic; }
+  mark { background: #553; color: #ffc; padding: 0 2px; border-radius: 2px; }
+  .scope { color: #888; font-size: 11px; margin-left: 6px; }
+  #selected code { color: #6cf; }
+</style>
+</head>
+<body>
+
+<header>
+  <a href="./index.html">← Boards</a>
+  <h1 id="title">Board</h1>
+  <span class="meta" id="meta"></span>
+  <span class="live" id="live-status" title="If lit, clicks on the board view trigger lookups">selection relay: …</span>
+</header>
+
+<div id="viewer-pane">
+  <kicanvas-embed id="kc" controls="full"></kicanvas-embed>
+</div>
+
+<aside id="sidebar">
+
+  <div class="tabs">
+    <button data-tab="ask"    class="active">Ask</button>
+    <button data-tab="lookup">Lookup</button>
+    <button data-tab="search">Search</button>
+  </div>
+
+  <!-- Tab: Ask (LLM-powered symptom advisor) -->
+  <div class="tab-pane active" id="tab-ask">
+    <h2>Ask the corpus</h2>
+    <form class="lookup-form">
+      <input id="ask-input" placeholder='e.g. "yellow screen on boot" or "no audio"' autocomplete="off">
+      <button type="submit" id="ask-submit">Ask</button>
+    </form>
+  </div>
+
+  <!-- Tab: Lookup (refdes / chip) -->
+  <div class="tab-pane" id="tab-lookup">
+    <h2>Refdes lookup</h2>
+    <form class="lookup-form" onsubmit="event.preventDefault(); doLookup('refdes', document.getElementById('inp-refdes').value)">
+      <input id="inp-refdes" placeholder="e.g. U175" autocomplete="off">
+      <button type="submit">Find</button>
+    </form>
+
+    <h2>Chip lookup</h2>
+    <form class="lookup-form" onsubmit="event.preventDefault(); doLookup('chip', document.getElementById('inp-chip').value)">
+      <input id="inp-chip" placeholder="e.g. Paula" autocomplete="off">
+      <button type="submit">Find</button>
+    </form>
+
+    <h2>Top in corpus<span class="scope" id="scope-label"></span></h2>
+    <div id="pills" class="placeholder">loading…</div>
+
+    <h2>Selected</h2>
+    <div id="selected" class="placeholder">click a part on the board, a pill, or type a query.</div>
+
+    <h2>Results</h2>
+    <div id="results" class="placeholder">no query yet.</div>
+  </div>
+
+  <!-- Tab: Search (FTS5 full-text) -->
+  <div class="tab-pane" id="tab-search">
+    <h2>Full-text search</h2>
+    <form class="lookup-form" onsubmit="event.preventDefault(); doSearch(document.getElementById('inp-search').value)">
+      <input id="inp-search" placeholder='e.g. "green screen" OR battery' autocomplete="off">
+      <button type="submit">Search</button>
+    </form>
+    <div style="margin-top:8px; color:#666; font-size:11px;">
+      Uses SQLite FTS5 syntax. Phrase = "in quotes". <code>NEAR()</code>, <code>AND</code>, <code>OR</code>, <code>NOT</code> all supported.
+    </div>
+
+    <h2>Results</h2>
+    <div id="search-results" class="placeholder">no query yet.</div>
+  </div>
+</aside>
+
+<script>
+  // ---- KiCanvas wiring ----------------------------------------------------
+  const params = new URLSearchParams(location.search);
+  const board = params.get('board') || 'amiga2000-rev6.2';
+  const file  = params.get('pcb')   || 'amiga2000.kicad_pcb';
+  document.getElementById('kc').setAttribute('src', `../kicad/${board}/${file}`);
+  document.getElementById('title').textContent = board;
+  document.getElementById('meta').textContent  = file;
+
+  const BOARD_TO_MODEL = {
+    'amiga2000-rev6.2': 'A2000',
+    'reamiga-3000':     'A3000',
+    'a4000-revB':       'A4000',
+  };
+  const modelCode = BOARD_TO_MODEL[board] || null;
+  document.getElementById('scope-label').textContent = modelCode ? ` (scoped to ${modelCode})` : '';
+
+  // ---- tabs ---------------------------------------------------------------
+  document.querySelector('.tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-tab]');
+    if (!b) return;
+    for (const x of document.querySelectorAll('.tabs button')) x.classList.toggle('active', x === b);
+    for (const x of document.querySelectorAll('.tab-pane')) x.classList.toggle('active', x.id === `tab-${b.dataset.tab}`);
+  });
+
+  // ---- API helpers --------------------------------------------------------
+  async function fetchJSON(url) {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`${url}: ${r.status}`);
+    return r.json();
+  }
+  const esc = (s) => String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'})[c]);
+
+  // ---- corpus pills -------------------------------------------------------
+  async function loadPills() {
+    try {
+      const s = await fetchJSON('/api/stats');
+      const pills = document.getElementById('pills');
+      pills.classList.remove('placeholder');
+      const parts = [];
+      for (const c of (s.top_chips || []).slice(0, 8)) {
+        // Chip pills in the corpus section also act as schematic jumps when
+        // a sheet exists for the current board.
+        parts.push(`<span class="pill chip-pill" data-kind="chip" data-q="${esc(c.chip)}" title="click to look up; if a sheet exists for this board, opens it too">${esc(c.chip)} ·${c.n}</span>`);
+      }
+      for (const r of (s.top_refdes || []).slice(0, 16)) {
+        const cls = r.validated ? 'pill' : 'pill unvalidated';
+        const title = r.validated
+          ? `in ${r.schematics} schematic PDF(s)`
+          : 'not present in any AmigaWiki schematic — likely a false positive';
+        parts.push(`<span class="${cls}" data-kind="refdes" data-q="${esc(r.refdes)}" title="${esc(title)}">${esc(r.refdes)} ·${r.n}</span>`);
+      }
+      pills.innerHTML = parts.join('');
+      pills.addEventListener('click', e => {
+        const t = e.target.closest('.pill');
+        if (!t) return;
+        const kind = t.dataset.kind;
+        const q    = t.dataset.q;
+        // Chip pill: if this board has a dedicated sheet, open it. Always
+        // run the lookup too so the results panel populates.
+        if (kind === 'chip') {
+          openSheetForChip(q);   // no-op if not available
+        }
+        doLookup(kind, q);
+      });
+    } catch (e) {
+      document.getElementById('pills').textContent = 'API unreachable: ' + e.message;
+    }
+  }
+
+  // ---- structured lookup (refdes / chip / model) --------------------------
+  async function doLookup(kind, value) {
+    if (!value) return;
+    activateTab('lookup');
+    const sel = document.getElementById('selected');
+    sel.classList.remove('placeholder');
+    // Prominent action card when looking up a chip that has a sheet on this
+    // board — directly invites the user to open the schematic.
+    let chipActionCard = '';
+    if (kind === 'chip' && availableChips && availableChips.has(value)) {
+      const info  = chipToSheet[value] || {};
+      const sheet = info.sheet_name || value.toLowerCase();
+      const refd  = info.refdes;
+      const detail = refd
+        ? `pans to ${esc(refd)} on ${esc(sheet)}.kicad_sch (${esc(board)})`
+        : `opens ${esc(sheet)}.kicad_sch from ${esc(board)}`;
+      chipActionCard = `
+        <button class="chip-action-card" id="open-chip-sheet" data-chip="${esc(value)}">
+          <span style="font-size:18px;">📐</span>
+          <span><strong>Open ${esc(value)} schematic${refd ? ' → ' + esc(refd) : ''}</strong>
+            <span style="display:block;color:#9c9;font-size:11px;font-weight:400;margin-top:2px;">
+              ${detail}
+            </span>
+          </span>
+        </button>`;
+    }
+    sel.innerHTML = `<code>${esc(kind)} = ${esc(value)}</code>` +
+                    (modelCode ? `<span class="scope">scoped to ${modelCode}</span>` : '') +
+                    `<div id="sel-validation" style="margin-top:6px;"></div>` +
+                    chipActionCard;
+    const actionBtn = document.getElementById('open-chip-sheet');
+    if (actionBtn) actionBtn.addEventListener('click', () => openSheetForChip(actionBtn.dataset.chip));
+
+    const results = document.getElementById('results');
+    results.textContent = 'searching…';
+    const url = new URL('/api/issues', location.origin);
+    url.searchParams.set(kind, value);
+    if (modelCode) url.searchParams.set('model', modelCode);
+    url.searchParams.set('limit', '15');
+    try {
+      const data = await fetchJSON(url);
+      // Validation badge (for refdes lookups).
+      const vbox = document.getElementById('sel-validation');
+      if (vbox && data.validation) {
+        const v = data.validation;
+        if (v.validated) {
+          vbox.innerHTML = `<span class="validation v-ok">✓ in schematic</span>` +
+                          ` <span style="color:#888;font-size:11px;">${v.in_schematics_for_models.join(', ') || 'across schematics'}</span>`;
+        } else {
+          vbox.innerHTML = `<span class="validation v-bad">⚠ not in any schematic</span>` +
+                          ` <span style="color:#888;font-size:11px;">probable false positive</span>`;
+        }
+      } else if (vbox) {
+        vbox.innerHTML = '';
+      }
+
+      if (!data.results.length) {
+        results.classList.add('placeholder');
+        results.textContent = `no hits for ${kind}=${value}${modelCode ? ' in '+modelCode : ''}.`;
+        return;
+      }
+      results.classList.remove('placeholder');
+      renderHits(results, data.results, false);
+    } catch (e) {
+      results.classList.add('placeholder');
+      results.textContent = 'API error: ' + e.message;
+    }
+  }
+
+  // ---- FTS5 search --------------------------------------------------------
+  async function doSearch(q) {
+    if (!q || q.length < 2) return;
+    activateTab('search');
+    const results = document.getElementById('search-results');
+    results.textContent = 'searching…';
+    const url = new URL('/api/search', location.origin);
+    url.searchParams.set('q', q);
+    url.searchParams.set('limit', '20');
+    try {
+      const data = await fetchJSON(url);
+      if (!data.results.length) {
+        results.classList.add('placeholder');
+        results.textContent = `no hits for "${q}".`;
+        return;
+      }
+      results.classList.remove('placeholder');
+      renderHits(results, data.results, true);
+    } catch (e) {
+      results.classList.add('placeholder');
+      results.textContent = 'search error: ' + e.message + ' (try simpler syntax)';
+    }
+  }
+
+  function activateTab(name) {
+    for (const x of document.querySelectorAll('.tabs button')) x.classList.toggle('active', x.dataset.tab === name);
+    for (const x of document.querySelectorAll('.tab-pane')) x.classList.toggle('active', x.id === `tab-${name}`);
+  }
+
+  // Manifest of {chip_name: {svg_path, sheet_name}} for this board, used to
+  // make Paula / Agnus / Denise / etc. pills clickable as direct sheet jumps.
+  let chipToSheet = {};
+  let availableChips = new Set();   // chip names with a matching sheet on this board
+  async function loadBoardSheets() {
+    try {
+      const r = await fetch(`/api/board-sheets/${encodeURIComponent(board)}`);
+      if (!r.ok) return;
+      const data = await r.json();
+      chipToSheet = data.by_chip || {};
+      availableChips = new Set(Object.keys(chipToSheet));
+    } catch (e) { /* leave empty — chip pills will fall back to non-clickable */ }
+  }
+  loadBoardSheets();
+
+  function openSheetForChip(chipName) {
+    const hit = chipToSheet[chipName];
+    if (!hit || !hit.svg_path) return false;
+    let url = `./sch.html?svg=${encodeURIComponent(hit.svg_path)}`
+            + `&board=${encodeURIComponent(board)}`
+            + (modelCode ? `&model=${encodeURIComponent(modelCode)}` : '');
+    // If we know the chip's refdes (Paula → U200 on this board), pass it
+    // so sch.html pans + highlights the chip on load.
+    if (hit.refdes) url += `&refdes=${encodeURIComponent(hit.refdes)}`;
+    url += `&chip=${encodeURIComponent(chipName)}`;
+    window.open(url, '_blank');
+    return true;
+  }
+
+  function renderHits(container, hits, withSnippet) {
+    const legend = `
+      <div class="hit-legend">
+        Click any pill to navigate:
+        <span><span class="key">U200</span> = pan to part on the PCB</span>
+        <span><span class="key sch">Sch</span> = open the schematic sheet at that part</span>
+        <span><span class="key chip">Paula</span> = jump straight to that chip's schematic sheet (if available)</span>
+      </div>`;
+
+    const html = hits.map(r => {
+      const snippet = withSnippet && r.snippet ? `<div class="sn">${r.snippet}</div>` : '';
+      const scoreOrRank = withSnippet ? `rank ${(r.rank||0).toFixed(2)}` : `score ${r.score}`;
+
+      // Each refdes pill is split into two clearly-labelled buttons.
+      const rdPills = (r.refdes || []).slice(0, 12).map(p => `
+        <span class="hit-pill-pair" title="${esc(p.refdes)} mentioned ${p.cnt}× in this section">
+          <span class="hit-jump" data-rd="${esc(p.refdes)}"
+                title="pan PCB to ${esc(p.refdes)}">${esc(p.refdes)}<span class="cnt">${p.cnt}×</span></span><span
+                class="hit-sch" data-rd="${esc(p.refdes)}"
+                title="open the schematic sheet containing ${esc(p.refdes)}">Sch</span>
+        </span>`).join('');
+
+      // Chip pills are clickable when a sheet exists on this board for the chip.
+      const chipPills = (r.chips || []).slice(0, 6).map(p => {
+        const canJump = availableChips.has(p.chip);
+        const klass = canJump ? 'hit-chip-link' : 'hit-chip';
+        const tip = canJump
+          ? `open the ${esc(p.chip)} schematic sheet for this board`
+          : `${esc(p.chip)} mentioned ${p.cnt}× — no dedicated sheet on this board`;
+        const tag = canJump ? '→ Sch' : '';
+        return `<span class="${klass}" data-chip="${esc(p.chip)}" title="${tip}">${esc(p.chip)}<span class="cnt">${p.cnt}×</span>${tag ? '<span class="cnt" style="color:#cb9">' + tag + '</span>' : ''}</span>`;
+      }).join('');
+
+      const pillBox = (rdPills || chipPills)
+        ? `<div class="hit-pills">${rdPills}${chipPills}</div>`
+        : '';
+      return `
+        <div class="hit">
+          <div class="ti">${esc(r.title)}</div>
+          <div class="h">§ ${esc(r.heading) || '(intro)'} · ${r.char_count} chars · ${scoreOrRank}</div>
+          ${snippet}
+          ${pillBox}
+          <div class="meta">
+            <a href="/api/section/${r.id}" target="_blank">section JSON</a>
+            <a href="${esc(r.source_url)}" target="_blank">source</a>
+          </div>
+        </div>
+      `;
+    }).join('');
+    container.innerHTML = `<div class="placeholder" style="margin-bottom:8px; font-style:normal;">${hits.length} hits</div>${legend}${html}`;
+    container.querySelectorAll('.hit-jump').forEach(el => {
+      el.addEventListener('click', () => jumpToRefdes(el.dataset.rd));
+    });
+    container.querySelectorAll('.hit-sch').forEach(el => {
+      el.addEventListener('click', () => jumpToSchematic(el.dataset.rd));
+    });
+    container.querySelectorAll('.hit-chip-link').forEach(el => {
+      el.addEventListener('click', () => openSheetForChip(el.dataset.chip));
+    });
+  }
+
+  // ---- schematic jump (KiCad sheet first, PDF fallback) ------------------
+  async function jumpToSchematic(refdes) {
+    if (!refdes) return;
+    try {
+      const url = new URL('/api/schematic-pages', location.origin);
+      url.searchParams.set('refdes', refdes);
+      if (modelCode) url.searchParams.set('model', modelCode);
+      url.searchParams.set('board', board);
+      const r = await fetch(url);
+      const data = await r.json();
+      // 1) Prefer the per-board KiCad sheet (matches what the user is viewing).
+      const kicad = (data.kicad_matches || [])[0];
+      if (kicad && kicad.svg_path) {
+        const url = `./sch.html?svg=${encodeURIComponent(kicad.svg_path)}`
+                  + `&refdes=${encodeURIComponent(refdes)}`
+                  + (board ? `&board=${encodeURIComponent(board)}` : '')
+                  + (modelCode ? `&model=${encodeURIComponent(modelCode)}` : '');
+        window.open(url, '_blank');
+        return;
+      }
+      // 2) Otherwise fall back to the AmigaWiki PDF.
+      const pdf = (data.pdf_matches || [])[0];
+      if (pdf) {
+        openPdf(pdf.pdf, pdf.page);
+        return;
+      }
+      alert(`No schematic page found for ${refdes}${modelCode ? ' in '+modelCode : ''}.`);
+    } catch (e) {
+      console.warn('jumpToSchematic failed', e);
+    }
+  }
+
+  // ---- selection relay (live click-to-search) -----------------------------
+  const live = document.getElementById('live-status');
+  const embed = document.getElementById('kc');
+
+  embed.addEventListener('kicanvas:load', () => {
+    live.textContent = 'selection relay: armed';
+    live.style.background = '#142';
+    live.style.color = '#6f9';
+  });
+
+  embed.addEventListener('kicanvas:select', (e) => {
+    const d = e.detail || {};
+    if (d.kind === 'footprint' && d.refdes) {
+      doLookup('refdes', d.refdes);
+    } else if (d.kind === 'net' && d.netname) {
+      doSearch('"' + d.netname + '"');
+    }
+  });
+
+  // After 5s, if relay didn't arm, warn (KiCanvas may have changed internals).
+  setTimeout(() => {
+    if (!embed.__amigaRelayAttached || live.textContent.endsWith('…')) {
+      live.textContent = 'selection relay: standby';
+      live.style.background = '#322';
+      live.style.color = '#fa8';
+    }
+  }, 6000);
+
+  // ---- jump-to-refdes via KiCanvas relay ----------------------------------
+  function jumpToRefdes(refdes) {
+    if (!refdes) return;
+    const ok = window.AmigaKiCanvasRelay && window.AmigaKiCanvasRelay.jumpToRefdes
+      ? window.AmigaKiCanvasRelay.jumpToRefdes(embed, refdes) : false;
+    if (!ok) {
+      // Fallback: nudge the user toward the built-in KiCanvas search.
+      activateTab('lookup');
+      doLookup('refdes', refdes);
+    }
+  }
+  function openPdf(pdfFile, page) {
+    if (!pdfFile) return;
+    let url = `/raw/amigawiki/2026-06-11/pdfs/${encodeURIComponent(pdfFile)}`;
+    if (page) url += `#page=${page}`;
+    window.open(url, '_blank');
+  }
+  function switchBoard(boardDir, pcb, kind) {
+    if (!boardDir) return;
+    if (kind === 'interactive' && pcb) {
+      location.href = `./board.html?board=${encodeURIComponent(boardDir)}&pcb=${encodeURIComponent(pcb)}`;
+    } else {
+      location.href = `./board-svg.html?board=${encodeURIComponent(boardDir)}&view=top`;
+    }
+  }
+
+  // ---- bootstrap ----------------------------------------------------------
+  loadPills();
+
+  // Initialise Ask tab once ask-tab.js loads.
+  function initAsk() {
+    if (!window.AmigaAsk) return setTimeout(initAsk, 50);
+    AmigaAsk.init({
+      root: document.getElementById('tab-ask'),
+      input: document.getElementById('ask-input'),
+      submit: document.getElementById('ask-submit'),
+      model: modelCode,
+      currentBoardDir: board,
+      onJump: jumpToRefdes,
+      onPdfPage: openPdf,
+      onSwitchBoard: switchBoard,
+    });
+  }
+  initAsk();
+</script>
+
+<!-- Order: relay first (it sets up listeners), then KiCanvas which dispatches them. -->
+<script src="./kicanvas-relay.js"></script>
+<script src="./ask-tab.js"></script>
+<script type="module" src="./vendor/kicanvas.js"></script>
+
+</body>
+</html>

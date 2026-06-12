@@ -1,0 +1,65 @@
+/* ask-tab.css — styles shared by board.html and board-svg.html */
+#tab-ask .lookup-form { display:flex; gap:6px; }
+#tab-ask .lookup-form input {
+  flex:1; background:#222; color:#ddd; border:1px solid #333;
+  border-radius:4px; padding:7px 10px; font:13px ui-monospace,Menlo,monospace;
+}
+#tab-ask .lookup-form button {
+  background:#234; color:#9df; border:1px solid #345;
+  border-radius:4px; padding:7px 12px; font-size:12px; cursor:pointer;
+}
+.thinking { color:#888; font-style:italic; padding:8px 0; }
+.ask-error { background:#2a1a1a; color:#fa8; padding:8px; border-radius:5px; }
+.ask-summary { background:#142; color:#cf9; padding:10px; border-radius:5px;
+  font-size:13px; line-height:1.5; margin-top:8px; }
+.ask-modelpill { display:inline-block; background:#243; color:#6f9;
+  padding:1px 8px; border-radius:99px; font-size:11px; margin-right:8px; }
+.ask-section-label { font-size:10px; color:#888; text-transform:uppercase;
+  letter-spacing:0.06em; margin:14px 0 4px; font-weight:600; }
+.ask-checks { list-style:none; padding:0; margin:0; }
+.ask-check { background:#1a1a1a; border:1px solid #2a2a2a; border-radius:5px;
+  padding:10px; margin-bottom:6px; }
+.ask-step { font-size:13px; }
+.ask-why { color:#aaa; font-size:12px; margin-top:4px; font-style:italic; }
+.ask-meta { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-top:8px; }
+button.ask-jump {
+  background:#1a2a3a; color:#6cf; border:1px solid #234;
+  font-family:ui-monospace,Menlo,monospace; font-size:11px;
+  padding:2px 8px; border-radius:99px; cursor:pointer;
+}
+button.ask-jump:hover { background:#234; color:#9df; }
+button.ask-pdf {
+  background:#332; color:#fc6; border:1px solid #443;
+  font-family:ui-monospace,Menlo,monospace; font-size:11px;
+  padding:2px 8px; border-radius:99px; cursor:pointer;
+}
+button.ask-pdf:hover { background:#443; }
+.ask-chip { background:#2a1a3a; color:#c8c; padding:1px 7px; border-radius:99px;
+  font-size:11px; font-family:ui-monospace,Menlo,monospace; }
+.ask-more { color:#666; font-size:10px; }
+.ask-targets { display:flex; gap:6px; flex-wrap:wrap; }
+.ask-sources { display:flex; flex-direction:column; gap:4px; }
+.ask-source { color:#6cf; text-decoration:none; font-size:12px; }
+.ask-source:hover { text-decoration:underline; }
+.ask-controls { margin: 6px 0 4px; }
+.ask-controls label { color:#888; font-size:11px; text-transform:uppercase; letter-spacing:0.06em; }
+.ask-controls select {
+  background:#222; color:#ddd; border:1px solid #333; border-radius:4px;
+  padding:3px 6px; font-size:12px; margin-left:6px;
+}
+.ask-switchcard {
+  margin-top:10px; padding:10px; background:#102030; border:1px solid #234;
+  border-radius:6px; text-align:center;
+}
+button.ask-switch {
+  background:#234; color:#9df; border:1px solid #345;
+  padding:6px 12px; border-radius:5px; font-size:13px; cursor:pointer;
+}
+button.ask-switch:hover { background:#345; }
+button.ask-sch {
+  background:#2a2334; color:#cb9; border:1px solid #443a55;
+  font-family:ui-monospace,Menlo,monospace; font-size:11px;
+  padding:2px 8px; border-radius:99px; cursor:pointer;
+}
+button.ask-sch:hover { background:#3a304b; }
+

@@ -1,0 +1,669 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Board viewer (SVG)</title>
+<link rel="stylesheet" href="./ask-tab.css">
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: #111; color: #ddd;
+    font: 14px/1.45 system-ui, -apple-system, sans-serif;
+    display: grid;
+    grid-template-rows: auto auto 1fr;
+    grid-template-columns: 1fr 420px;
+    grid-template-areas: "header header" "controls controls" "viewer sidebar";
+  }
+  header {
+    grid-area: header;
+    padding: 8px 16px; border-bottom: 1px solid #333;
+    display: flex; align-items: baseline; gap: 12px;
+  }
+  header a { color: #6cf; font-size: 13px; text-decoration: none; }
+  header h1 { font-size: 14px; margin: 0; font-weight: 600; }
+  header .meta { color: #888; font-size: 12px; }
+  header .tag {
+    margin-left: auto; font-size: 11px;
+    background: #322; color: #fa8; padding: 2px 8px; border-radius: 99px;
+  }
+
+  #controls {
+    grid-area: controls; padding: 8px 16px;
+    border-bottom: 1px solid #333;
+    display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+  }
+  #controls .lbl { color:#888; font-size:11px; text-transform:uppercase; letter-spacing:0.06em; margin-right:4px; }
+  #controls button, #controls select {
+    background: #222; color: #ddd; border: 1px solid #333;
+    border-radius: 4px; padding: 4px 10px; font-size: 12px; cursor: pointer;
+  }
+  #controls button.active { background: #243; color: #6f9; border-color: #353; }
+  #controls .grow { flex: 1; }
+
+  #viewer-pane {
+    grid-area: viewer; background: #0d0d0d; overflow: hidden; min-width: 0;
+    position: relative;
+    cursor: grab;
+  }
+  #viewer-pane.dragging { cursor: grabbing; }
+  #svg-host {
+    position: absolute; left: 0; top: 0;
+    transform-origin: 0 0;
+    width: 100%; height: 100%;
+  }
+  #svg-host svg { display: block; max-width: none; max-height: none; }
+
+  #sidebar {
+    grid-area: sidebar; border-left: 1px solid #333;
+    padding: 16px; overflow-y: auto;
+  }
+  #sidebar h2 {
+    font-size: 11px; margin: 0 0 8px; color: #888; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.06em;
+  }
+  #sidebar h2:not(:first-child) { margin-top: 22px; }
+  .lookup-form { display: flex; gap: 6px; align-items: center; }
+  .lookup-form input {
+    flex: 1; background: #222; color: #ddd; border: 1px solid #333;
+    border-radius: 4px; padding: 6px 8px; font: 13px ui-monospace, Menlo, monospace;
+  }
+  .lookup-form button {
+    background: #243; color: #6f9; border: 1px solid #353;
+    border-radius: 4px; padding: 6px 10px; font-size: 12px; cursor: pointer;
+  }
+  .pill {
+    display: inline-block; padding: 2px 7px; margin: 2px 4px 2px 0;
+    border-radius: 99px; background: #1a2a3a; color: #6cf;
+    font-family: ui-monospace, Menlo, monospace; font-size: 11px;
+    cursor: pointer; user-select: none;
+  }
+  .pill.unvalidated {
+    background: #2a1a1a; color: #c88;
+    text-decoration: line-through; opacity: 0.65;
+  }
+  .hit {
+    background: #1a1a1a; border: 1px solid #2a2a2a; border-radius: 5px;
+    padding: 10px; margin-bottom: 8px;
+  }
+  .hit .ti { font-weight: 600; font-size: 13px; }
+  .hit .h  { font-size: 11px; color: #888; margin: 2px 0 6px; }
+  .hit .meta { font-size: 11px; color: #777; margin-top: 6px; display:flex; gap:10px; }
+  .hit a { color: #6cf; text-decoration: none; }
+  .placeholder { color: #555; font-size: 12px; font-style: italic; }
+  .hit-pills { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 5px; }
+  .hit-pill-pair { display: inline-flex; border-radius: 4px; overflow: hidden; border: 1px solid #2a3a4a; }
+  .hit-jump, .hit-sch {
+    padding: 3px 9px; font-family: ui-monospace, Menlo, monospace;
+    font-size: 11px; cursor: pointer; user-select: none; font-weight: 600;
+  }
+  .hit-jump { background: #1a2a3a; color: #6cf; }
+  .hit-sch  { background: #2a2334; color: #cb9; border-left: 1px solid #2a3a4a; }
+  .hit-jump:hover { background: #234; color: #9df; }
+  .hit-sch:hover  { background: #3a304b; color: #fc6; }
+  .hit-chip-link, .hit-chip {
+    display: inline-block; padding: 3px 9px; border-radius: 4px;
+    font-family: ui-monospace, Menlo, monospace; font-size: 11px;
+    user-select: none; font-weight: 600;
+  }
+  .hit-chip-link {
+    background: #2a1a3a; color: #c8c; cursor: pointer; border: 1px solid #3a2a4f;
+  }
+  .hit-chip-link:hover { background: #3a274d; color: #f8f; border-color: #5a3f7a; }
+  .hit-chip { background: #1a1a1a; color: #777; cursor: default; border: 1px solid #2a2a2a; }
+  .hit-pills .cnt { color: #888; margin-left: 5px; font-size: 10px; font-weight: 400; }
+  .hit-legend {
+    display: flex; gap: 10px; flex-wrap: wrap; font-size: 11px; color: #888;
+    margin-bottom: 10px; padding: 8px 10px; background: #161616;
+    border-radius: 5px; border: 1px solid #222;
+  }
+  .hit-legend .key { color: #6cf; font-weight: 600; }
+  .hit-legend .key.sch { color: #cb9; }
+  .hit-legend .key.chip { color: #c8c; }
+  .chip-action-card {
+    display: flex; align-items: center; gap: 12px; width: 100%;
+    margin-top: 10px; padding: 12px 14px;
+    background: linear-gradient(135deg, #2a1a3a 0%, #1a2a3a 100%);
+    border: 1px solid #4a3a5f; border-radius: 6px;
+    color: #ddd; font-family: inherit; font-size: 13px; text-align: left;
+    cursor: pointer; transition: all 0.15s;
+  }
+  .chip-action-card:hover { border-color: #6fc;
+    background: linear-gradient(135deg, #3a274d 0%, #234 100%); }
+  .chip-action-card strong { color: #cdd; }
+  .pill:not(.unvalidated)[data-kind="chip"] { cursor: pointer; }
+  .pill:not(.unvalidated)[data-kind="chip"]:hover { background: #3a274d; color: #f8f; }
+  .validation { display:inline-block; padding:1px 6px; border-radius:99px; font-size:10px; }
+  .v-ok { background:#142; color:#6f9; } .v-bad { background:#322; color:#fa8; }
+  .zoom-readout {
+    position: absolute; right: 12px; bottom: 12px;
+    background: rgba(0,0,0,0.6); color:#ccc; font-size:11px;
+    padding: 4px 8px; border-radius: 4px; font-family: ui-monospace, Menlo, monospace;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <a href="./index.html">← Boards</a>
+  <h1 id="title">Board (SVG)</h1>
+  <span class="meta" id="meta"></span>
+  <span class="tag">SVG fallback · non-interactive</span>
+</header>
+
+<div id="controls">
+  <span class="lbl">View</span>
+  <div id="view-buttons"></div>
+  <span class="lbl" style="margin-left:12px;">Sheet</span>
+  <select id="sheet-select"></select>
+  <span class="grow"></span>
+  <button id="zoom-out">−</button>
+  <button id="zoom-reset">fit</button>
+  <button id="zoom-in">+</button>
+</div>
+
+<div id="viewer-pane">
+  <div id="svg-host"></div>
+  <div class="zoom-readout" id="zoom-readout">— %</div>
+</div>
+
+<aside id="sidebar">
+
+  <div class="tabs" style="display:flex; gap:0; border-bottom:1px solid #333; margin-bottom:12px;">
+    <button data-tab="ask" class="active" style="background:transparent;color:#6cf;border:none;padding:8px 14px;cursor:pointer;font-size:13px;border-bottom:2px solid #6cf;">Ask</button>
+    <button data-tab="lookup" style="background:transparent;color:#888;border:none;padding:8px 14px;cursor:pointer;font-size:13px;border-bottom:2px solid transparent;">Lookup</button>
+  </div>
+
+  <!-- Ask: LLM-powered symptom advisor -->
+  <div class="tab-pane" id="tab-ask">
+    <h2>Ask the corpus</h2>
+    <form class="lookup-form">
+      <input id="ask-input" placeholder='e.g. "yellow screen on boot" or "no audio"' autocomplete="off">
+      <button type="submit" id="ask-submit">Ask</button>
+    </form>
+  </div>
+
+  <!-- Lookup: refdes / chip pills -->
+  <div class="tab-pane" id="tab-lookup" style="display:none;">
+    <h2>Refdes lookup</h2>
+    <form class="lookup-form" onsubmit="event.preventDefault(); doLookup('refdes', document.getElementById('inp-refdes').value)">
+      <input id="inp-refdes" placeholder="e.g. U7" autocomplete="off">
+      <button type="submit">Find</button>
+    </form>
+
+    <h2>Chip lookup</h2>
+    <form class="lookup-form" onsubmit="event.preventDefault(); doLookup('chip', document.getElementById('inp-chip').value)">
+      <input id="inp-chip" placeholder="e.g. Paula" autocomplete="off">
+      <button type="submit">Find</button>
+    </form>
+
+    <h2>Top in corpus</h2>
+    <div id="pills" class="placeholder">loading…</div>
+
+    <h2>Selected</h2>
+    <div id="selected" class="placeholder">click a pill or type a query.</div>
+
+    <h2>Results</h2>
+    <div id="results" class="placeholder">no query yet.</div>
+  </div>
+</aside>
+
+<script>
+  // ---- params -------------------------------------------------------------
+  const params = new URLSearchParams(location.search);
+  const board  = params.get('board') || 'ramixx500';
+  const view0  = params.get('view')  || 'top';   // top|bottom|silk
+  document.getElementById('title').textContent = board;
+
+  const BOARD_TO_MODEL = {
+    'amiga2000-rev6.2': 'A2000',
+    'reamiga-3000':     'A3000',
+    'ramixx500':        'A500+',
+    'a600reborn':       'A600',
+    'a4000-acill':      'A4000',
+    'a4000-revB':       'A4000',
+  };
+  const modelCode = BOARD_TO_MODEL[board] || null;
+
+  // ---- manifest discovery -------------------------------------------------
+  let manifest = {};
+  let pcbSvgs = {};           // {view: url}
+  let schSvgs = [];           // [{label, url}]
+  let currentSvgUrl = null;
+
+  async function loadManifest() {
+    const r = await fetch('/kicad/_svg_cache/manifest.json');
+    manifest = await r.json();
+    const rec = manifest[board] || {pcb_svgs:[], sch_svg_dir: null};
+    document.getElementById('meta').textContent = `${rec.pcb_svgs.length} pcb views`;
+
+    // Classify PCB SVGs by view name.
+    for (const p of rec.pcb_svgs) {
+      const m = /pcb-.+-(top|bottom|silk)\.svg$/.exec(p);
+      if (m) pcbSvgs[m[1]] = '/' + p;
+    }
+    // Schematic SVGs: list every file under sch_svg_dir (one per sheet).
+    if (rec.sch_svg_dir) {
+      // We don't have a manifest of sheet filenames, so we infer from the
+      // server's directory listing by parsing the index page kicad-cli left.
+      // Easier: just hard-code that we can find them by trying to fetch
+      // a directory listing endpoint we don't have. As a workaround, fetch
+      // a small index produced separately. (See note in build script.)
+      // For now, allow the user to browse the dir at /kicad/_svg_cache/<board>/
+      // through a future enhancement; PCB views are the main pane.
+    }
+
+    renderViewButtons();
+    const initial = pcbSvgs[view0] || Object.values(pcbSvgs)[0];
+    if (initial) loadSvg(initial);
+  }
+
+  function renderViewButtons() {
+    const host = document.getElementById('view-buttons');
+    host.innerHTML = '';
+    for (const v of ['top', 'silk', 'bottom']) {
+      if (!pcbSvgs[v]) continue;
+      const b = document.createElement('button');
+      b.textContent = v;
+      b.onclick = () => { for (const x of host.children) x.classList.remove('active'); b.classList.add('active'); loadSvg(pcbSvgs[v]); };
+      if (v === view0) b.classList.add('active');
+      host.appendChild(b);
+    }
+  }
+
+  // ---- SVG load + pan/zoom -----------------------------------------------
+  const pane = document.getElementById('viewer-pane');
+  const host = document.getElementById('svg-host');
+  const readout = document.getElementById('zoom-readout');
+  let scale = 1, tx = 0, ty = 0;
+  let nativeW = 0, nativeH = 0;
+  const FIT_PAD = 16;
+
+  function applyTransform() {
+    host.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+    readout.textContent = `${(scale*100).toFixed(0)} %`;
+  }
+
+  function fit() {
+    if (!nativeW || !nativeH) return;
+    const r = pane.getBoundingClientRect();
+    const s = Math.min((r.width - FIT_PAD*2) / nativeW, (r.height - FIT_PAD*2) / nativeH);
+    scale = s;
+    tx = (r.width  - nativeW * scale) / 2;
+    ty = (r.height - nativeH * scale) / 2;
+    applyTransform();
+  }
+
+  async function loadSvg(url) {
+    currentSvgUrl = url;
+    const r = await fetch(url);
+    const text = await r.text();
+    host.innerHTML = text;
+    const svg = host.querySelector('svg');
+    if (!svg) return;
+    // Read native size; kicad-cli SVGs come with width/height in mm — strip units.
+    const w = parseFloat(svg.getAttribute('width'));
+    const h = parseFloat(svg.getAttribute('height'));
+    nativeW = w || 1000;
+    nativeH = h || 1000;
+    // SVG height/width sometimes encoded as e.g. "384.81mm" — we want px.
+    // Force SVG to render at its viewBox size in CSS pixels.
+    svg.removeAttribute('width');
+    svg.removeAttribute('height');
+    svg.style.width  = nativeW + 'px';
+    svg.style.height = nativeH + 'px';
+    fit();
+  }
+
+  pane.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const r = pane.getBoundingClientRect();
+    const mx = e.clientX - r.left, my = e.clientY - r.top;
+    const factor = e.deltaY < 0 ? 1.15 : (1 / 1.15);
+    const newScale = Math.max(0.05, Math.min(30, scale * factor));
+    // Anchor zoom under the cursor.
+    tx = mx - (mx - tx) * (newScale / scale);
+    ty = my - (my - ty) * (newScale / scale);
+    scale = newScale;
+    applyTransform();
+  }, { passive: false });
+
+  let dragging = false, sx = 0, sy = 0, stx = 0, sty = 0;
+  pane.addEventListener('mousedown', (e) => {
+    dragging = true; sx = e.clientX; sy = e.clientY; stx = tx; sty = ty;
+    pane.classList.add('dragging');
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    tx = stx + (e.clientX - sx);
+    ty = sty + (e.clientY - sy);
+    applyTransform();
+  });
+  window.addEventListener('mouseup', () => { dragging = false; pane.classList.remove('dragging'); });
+
+  document.getElementById('zoom-in').onclick    = () => { scale *= 1.3; applyTransform(); };
+  document.getElementById('zoom-out').onclick   = () => { scale /= 1.3; applyTransform(); };
+  document.getElementById('zoom-reset').onclick = fit;
+  window.addEventListener('resize', fit);
+
+  // ---- knowledge sidebar (same logic as board.html) -----------------------
+  async function fetchJSON(url) { const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.json(); }
+  const esc = (s) => String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'})[c]);
+
+  async function loadPills() {
+    try {
+      const s = await fetchJSON('/api/stats');
+      const pills = document.getElementById('pills');
+      pills.classList.remove('placeholder');
+      const parts = [];
+      for (const c of (s.top_chips || []).slice(0, 8))
+        parts.push(`<span class="pill" data-kind="chip" data-q="${esc(c.chip)}">${esc(c.chip)} ·${c.n}</span>`);
+      for (const r of (s.top_refdes || []).slice(0, 14)) {
+        const cls = r.validated ? 'pill' : 'pill unvalidated';
+        parts.push(`<span class="${cls}" data-kind="refdes" data-q="${esc(r.refdes)}">${esc(r.refdes)} ·${r.n}</span>`);
+      }
+      pills.innerHTML = parts.join('');
+      pills.addEventListener('click', e => {
+        const t = e.target.closest('.pill');
+        if (!t) return;
+        if (t.dataset.kind === 'chip') openSheetForChip(t.dataset.q);
+        doLookup(t.dataset.kind, t.dataset.q);
+      });
+    } catch (e) { document.getElementById('pills').textContent = 'API unreachable: ' + e.message; }
+  }
+
+  async function doLookup(kind, value) {
+    if (!value) return;
+    const sel = document.getElementById('selected');
+    sel.classList.remove('placeholder');
+    let chipActionCard = '';
+    if (kind === 'chip' && availableChips && availableChips.has(value)) {
+      const info  = chipToSheet[value] || {};
+      const sheet = info.sheet_name || value.toLowerCase();
+      const refd  = info.refdes;
+      const detail = refd
+        ? `pans to ${esc(refd)} on ${esc(sheet)}.kicad_sch (${esc(board)})`
+        : `${esc(sheet)}.kicad_sch from ${esc(board)}`;
+      chipActionCard = `
+        <button class="chip-action-card" id="open-chip-sheet" data-chip="${esc(value)}">
+          <span style="font-size:18px;">📐</span>
+          <span><strong>Open ${esc(value)} schematic${refd ? ' → ' + esc(refd) : ''}</strong>
+            <span style="display:block;color:#9c9;font-size:11px;font-weight:400;margin-top:2px;">
+              ${detail}
+            </span></span></button>`;
+    }
+    sel.innerHTML = `<code style="color:#6cf;">${esc(kind)} = ${esc(value)}</code>` +
+                    (modelCode ? `<span style="color:#888;margin-left:6px;font-size:11px;">scoped to ${modelCode}</span>` : '') +
+                    `<div id="sel-v" style="margin-top:6px;"></div>` + chipActionCard;
+    const actionBtn = document.getElementById('open-chip-sheet');
+    if (actionBtn) actionBtn.addEventListener('click', () => openSheetForChip(actionBtn.dataset.chip));
+    const results = document.getElementById('results');
+    results.textContent = 'searching…';
+    const url = new URL('/api/issues', location.origin);
+    url.searchParams.set(kind, value);
+    if (modelCode) url.searchParams.set('model', modelCode);
+    url.searchParams.set('limit', '15');
+    try {
+      const data = await fetchJSON(url);
+      const vbox = document.getElementById('sel-v');
+      if (vbox && data.validation) {
+        const v = data.validation;
+        vbox.innerHTML = v.validated
+          ? `<span class="validation v-ok">✓ in schematic</span> <span style="color:#888;font-size:11px;">${v.in_schematics_for_models.join(', ') || 'across schematics'}</span>`
+          : `<span class="validation v-bad">⚠ not in any schematic</span>`;
+      }
+      if (!data.results.length) {
+        results.classList.add('placeholder');
+        results.textContent = `no hits.`;
+        return;
+      }
+      results.classList.remove('placeholder');
+      const legend = `
+        <div class="hit-legend">
+          Click any pill:
+          <span><span class="key">U200</span> = pan PCB to part</span>
+          <span><span class="key sch">Sch</span> = open schematic at that part</span>
+          <span><span class="key chip">Paula</span> = jump to chip's sheet (if available)</span>
+        </div>`;
+      results.innerHTML = `<div class="placeholder" style="font-style:normal;margin-bottom:8px;">${data.count} hits</div>${legend}` +
+        data.results.map(r => {
+          const rdPills = (r.refdes || []).slice(0, 12).map(p => `
+            <span class="hit-pill-pair" title="${esc(p.refdes)} mentioned ${p.cnt}× in this section">
+              <span class="hit-jump" data-rd="${esc(p.refdes)}"
+                    title="pan PCB to ${esc(p.refdes)}">${esc(p.refdes)}<span class="cnt">${p.cnt}×</span></span><span
+                    class="hit-sch" data-rd="${esc(p.refdes)}"
+                    title="open the schematic sheet containing ${esc(p.refdes)}">Sch</span>
+            </span>`).join('');
+          const chipPills = (r.chips || []).slice(0, 6).map(p => {
+            const canJump = availableChips.has(p.chip);
+            const klass = canJump ? 'hit-chip-link' : 'hit-chip';
+            const tag = canJump ? '<span class="cnt" style="color:#cb9">→ Sch</span>' : '';
+            const tip = canJump
+              ? `open the ${esc(p.chip)} schematic sheet for this board`
+              : `${esc(p.chip)} mentioned ${p.cnt}× — no dedicated sheet on this board`;
+            return `<span class="${klass}" data-chip="${esc(p.chip)}" title="${tip}">${esc(p.chip)}<span class="cnt">${p.cnt}×</span>${tag}</span>`;
+          }).join('');
+          const pillBox = (rdPills || chipPills)
+            ? `<div class="hit-pills">${rdPills}${chipPills}</div>` : '';
+          return `
+            <div class="hit">
+              <div class="ti">${esc(r.title)}</div>
+              <div class="h">§ ${esc(r.heading) || '(intro)'} · ${r.char_count} chars · score ${r.score}</div>
+              ${pillBox}
+              <div class="meta"><a href="/api/section/${r.id}" target="_blank">section JSON</a>
+                <a href="${esc(r.source_url)}" target="_blank">source</a></div>
+            </div>`;
+        }).join('');
+      results.querySelectorAll('.hit-jump').forEach(el => {
+        el.addEventListener('click', () => jumpToRefdes(el.dataset.rd));
+      });
+      results.querySelectorAll('.hit-sch').forEach(el => {
+        el.addEventListener('click', () => jumpToSchematic(el.dataset.rd));
+      });
+      results.querySelectorAll('.hit-chip-link').forEach(el => {
+        el.addEventListener('click', () => openSheetForChip(el.dataset.chip));
+      });
+    } catch (e) { results.classList.add('placeholder'); results.textContent = 'API error: ' + e.message; }
+  }
+
+  loadPills();
+  loadManifest();
+
+  // ---- tabs ---------------------------------------------------------------
+  document.querySelector('.tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-tab]');
+    if (!b) return;
+    document.querySelectorAll('.tabs button').forEach(x => {
+      x.classList.toggle('active', x === b);
+      x.style.color = (x === b) ? '#6cf' : '#888';
+      x.style.borderBottomColor = (x === b) ? '#6cf' : 'transparent';
+    });
+    document.getElementById('tab-ask').style.display    = (b.dataset.tab === 'ask') ? 'block' : 'none';
+    document.getElementById('tab-lookup').style.display = (b.dataset.tab === 'lookup') ? 'block' : 'none';
+  });
+
+  // ---- positions for jump-to-refdes ---------------------------------------
+  let positions = null;            // {viewbox:{x,y,w,h}, refdes:{name:{x,y}}}
+  async function loadPositions() {
+    try {
+      const r = await fetch(`/api/board-positions/${encodeURIComponent(board)}`);
+      if (!r.ok) return;
+      positions = await r.json();
+    } catch (e) { /* no positions for this board — jumpToRefdes will no-op */ }
+  }
+  loadPositions();
+
+  // ---- board sheets / chip → sheet mapping --------------------------------
+  let chipToSheet = {};
+  let availableChips = new Set();
+  async function loadBoardSheets() {
+    try {
+      const r = await fetch(`/api/board-sheets/${encodeURIComponent(board)}`);
+      if (!r.ok) return;
+      const data = await r.json();
+      chipToSheet = data.by_chip || {};
+      availableChips = new Set(Object.keys(chipToSheet));
+    } catch (e) { /* leave empty */ }
+  }
+  loadBoardSheets();
+
+  function openSheetForChip(chipName) {
+    const hit = chipToSheet[chipName];
+    if (!hit || !hit.svg_path) return false;
+    let url = `./sch.html?svg=${encodeURIComponent(hit.svg_path)}`
+            + `&board=${encodeURIComponent(board)}`
+            + (modelCode ? `&model=${encodeURIComponent(modelCode)}` : '');
+    if (hit.refdes) url += `&refdes=${encodeURIComponent(hit.refdes)}`;
+    url += `&chip=${encodeURIComponent(chipName)}`;
+    window.open(url, '_blank');
+    return true;
+  }
+
+  /**
+   * Pan/zoom the SVG so the given refdes is centred, then draw a persistent
+   * box + arrow + label overlay so the user can see exactly which part the
+   * advisor meant. The annotation stays until the next jump or a click.
+   */
+  function jumpToRefdes(refdes) {
+    if (!positions) { alert(`No position data loaded for ${board}.`); return; }
+    const p = positions.refdes[refdes] || positions.refdes[refdes.toUpperCase()];
+    if (!p) {
+      alert(`Refdes "${refdes}" is not in this board's footprint list.\n` +
+            `Either the LLM picked the wrong refdes or this board is a different revision.`);
+      return;
+    }
+    const vb = positions.viewbox;
+    const px = p.x - vb.x;
+    const py = p.y - vb.y;
+    const r = pane.getBoundingClientRect();
+    // Zoom so a typical IC (~15mm) fills about 1/8 of the viewport.
+    const targetZoom = Math.max(scale, Math.min(r.width, r.height) / 120);
+    scale = targetZoom;
+    tx = (r.width / 2) - px * scale;
+    ty = (r.height / 2) - py * scale;
+    applyTransform();
+    drawHighlight(px, py, refdes);
+  }
+
+  /**
+   * Draw a persistent target box + arrow + label callout in screen-space
+   * over the SVG. Refresh on every pan/zoom so it tracks the part.
+   */
+  let currentHighlight = null;            // {px, py, label} in board mm
+  function drawHighlight(px, py, label) {
+    currentHighlight = { px, py, label };
+    renderHighlight();
+  }
+  function renderHighlight() {
+    let layer = document.getElementById('jump-layer');
+    if (!layer) {
+      layer = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      layer.id = 'jump-layer';
+      layer.style.position = 'absolute'; layer.style.left = '0'; layer.style.top = '0';
+      layer.style.pointerEvents = 'none';
+      layer.setAttribute('width',  '100%'); layer.setAttribute('height', '100%');
+      pane.appendChild(layer);
+    }
+    if (!currentHighlight) { layer.innerHTML = ''; return; }
+    const { px, py, label } = currentHighlight;
+    const cx = tx + px * scale;
+    const cy = ty + py * scale;
+    // Box size scales with zoom but clamped so tiny/huge zooms still look OK.
+    const box = Math.max(20, Math.min(60, scale * 4));
+    // Arrow comes in from the upper-right (10 o'clock relative to part).
+    const ax = cx + box * 2.2;
+    const ay = cy - box * 1.8;
+    layer.innerHTML = `
+      <defs>
+        <marker id="arrowhead" viewBox="0 0 10 10" refX="9" refY="5"
+                markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="#fc6"/>
+        </marker>
+      </defs>
+      <!-- pulsing target box -->
+      <rect x="${cx - box}" y="${cy - box}" width="${box*2}" height="${box*2}"
+            fill="rgba(255,204,102,0.08)" stroke="#fc6" stroke-width="2.5"
+            rx="2">
+        <animate attributeName="stroke-opacity" values="1;0.4;1" dur="1.6s"
+                 repeatCount="indefinite"/>
+      </rect>
+      <!-- arrow from label to box corner -->
+      <line x1="${ax}" y1="${ay}" x2="${cx + box*0.8}" y2="${cy - box*0.8}"
+            stroke="#fc6" stroke-width="2" marker-end="url(#arrowhead)"/>
+      <!-- label callout -->
+      <g transform="translate(${ax-4}, ${ay-22})">
+        <rect x="0" y="0" rx="3" ry="3" width="${label.length*9 + 16}" height="22"
+              fill="#111" stroke="#fc6" stroke-width="1.5"/>
+        <text x="8" y="15" font-family="ui-monospace, Menlo, monospace"
+              font-size="13" fill="#fc6" font-weight="600">${label}</text>
+      </g>`;
+  }
+  // Re-render highlight after every transform change.
+  const originalApplyTransform = applyTransform;
+  applyTransform = function() { originalApplyTransform(); renderHighlight(); };
+  // Click anywhere to dismiss the highlight (but only after a moment, so
+  // the highlight survives a typical "land the click" interaction).
+  pane.addEventListener('dblclick', () => { currentHighlight = null; renderHighlight(); });
+
+  // ---- callbacks for the Ask tab ------------------------------------------
+  function openPdf(pdfFile, page) {
+    if (!pdfFile) return;
+    let url = `/raw/amigawiki/2026-06-11/pdfs/${encodeURIComponent(pdfFile)}`;
+    if (page) url += `#page=${page}`;
+    window.open(url, '_blank');
+  }
+
+  /** Resolve refdes → KiCad sheet for THIS board, falling back to PDF. */
+  async function jumpToSchematic(refdes) {
+    if (!refdes) return;
+    try {
+      const url = new URL('/api/schematic-pages', location.origin);
+      url.searchParams.set('refdes', refdes);
+      if (modelCode) url.searchParams.set('model', modelCode);
+      url.searchParams.set('board', board);
+      const r = await fetch(url);
+      const data = await r.json();
+      const kicad = (data.kicad_matches || [])[0];
+      if (kicad && kicad.svg_path) {
+        const url = `./sch.html?svg=${encodeURIComponent(kicad.svg_path)}`
+                  + `&refdes=${encodeURIComponent(refdes)}`
+                  + `&board=${encodeURIComponent(board)}`
+                  + (modelCode ? `&model=${encodeURIComponent(modelCode)}` : '');
+        window.open(url, '_blank');
+        return;
+      }
+      const pdf = (data.pdf_matches || [])[0];
+      if (pdf) { openPdf(pdf.pdf, pdf.page); return; }
+      alert(`No schematic page found for ${refdes}${modelCode ? ' in '+modelCode : ''}.`);
+    } catch (e) {
+      console.warn('jumpToSchematic failed', e);
+    }
+  }
+
+  function switchBoard(boardDir, pcb, kind) {
+    if (!boardDir) return;
+    if (kind === 'interactive' && pcb) {
+      location.href = `./board.html?board=${encodeURIComponent(boardDir)}&pcb=${encodeURIComponent(pcb)}`;
+    } else {
+      location.href = `./board-svg.html?board=${encodeURIComponent(boardDir)}&view=top`;
+    }
+  }
+
+  // ---- Ask tab init -------------------------------------------------------
+  AmigaAsk.init({
+    root: document.getElementById('tab-ask'),
+    input: document.getElementById('ask-input'),
+    submit: document.getElementById('ask-submit'),
+    model: modelCode,
+    currentBoardDir: board,
+    onJump: jumpToRefdes,
+    onPdfPage: openPdf,
+    onSwitchBoard: switchBoard,
+  });
+</script>
+<script src="./ask-tab.js"></script>
+
+</body>
+</html>

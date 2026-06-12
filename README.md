@@ -1,0 +1,458 @@
+# amiga_tech_help
+
+A repair-assistant knowledge base and interactive board explorer for
+classic Commodore Amiga computers (A500, A600, A1200, A2000, A3000, A4000,
+A4000T, CD32).
+
+The application combines three things:
+
+1. **A crawled & extracted corpus** of community hardware repair knowledge
+   (currently the long-running [Hertell wordpress](https://wordpress.hertell.nu)
+   plus AmigaWiki schematic PDFs).
+2. **A static-asset board explorer** that renders open-source KiCad
+   recreations of Amiga mainboards. KiCad-6+ boards render interactively
+   via [KiCanvas](https://kicanvas.org); KiCad-5 legacy files render as
+   pan-and-zoom SVGs produced by `kicad-cli`.
+3. **A local-LLM "ask the corpus" advisor** that retrieves relevant
+   sections via hybrid keyword + embedding search and asks an Ollama-hosted
+   model (default `llama3.2`, optional `nemotron`) to produce a
+   diagnostic plan whose suggested refdes are validated against the
+   schematic ground truth before being returned.
+
+Every refdes pill, chip name, and check button in the UI deep-links to the
+exact location on the PCB and to the right page of the schematic.
+
+![placeholder for a screenshot]
+
+---
+
+## Table of contents
+
+- [Quick start](#quick-start)
+- [What you get](#what-you-get)
+- [Setup in detail](#setup-in-detail)
+- [Running the app](#running-the-app)
+- [Configuration](#configuration)
+- [Re-running the crawl](#re-running-the-crawl)
+- [API endpoints](#api-endpoints)
+- [Project layout](#project-layout)
+- [Tests](#tests)
+- [Troubleshooting](#troubleshooting)
+- [Further reading](#further-reading)
+
+---
+
+## Quick start
+
+Prerequisites:
+
+- macOS or Linux. Tested on macOS 14 (Sonoma) and 15 (Sequoia).
+- Python 3.11+.
+- [KiCad 9+](https://www.kicad.org/download/) (for `kicad-cli` to render
+  legacy KiCad-5 sources to SVG).
+- [Ollama](https://ollama.com/) running locally (or on a network host you
+  can reach) for the LLM advisor + embeddings.
+- git, wget, curl, bash.
+
+```bash
+git clone git@github.com:geekychris/amiga_tech_help.git
+cd amiga_tech_help
+
+# Python deps
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+
+# Vendor KiCanvas (~470 KB, lets you run offline)
+bash scripts/setup_vendor.sh
+
+# Clone the open-source KiCad Amiga boards + render their SVG fallbacks
+bash scripts/setup_kicad.sh
+
+# Pull required Ollama models (one-time; ~140 MB embed model, ~2 GB chat model)
+ollama pull nomic-embed-text
+ollama pull llama3.2
+
+# Mirror the corpus + build all indexes (this is the long step — ~2.5 GB
+# of HTML+images on first run; ≈30 min at the polite 0.5 s/req throttle)
+bash scripts/setup_corpus.sh
+
+# Serve
+uvicorn api.server:app --host 127.0.0.1 --port 8765
+```
+
+Open [`http://127.0.0.1:8765/viewer/`](http://127.0.0.1:8765/viewer/).
+
+---
+
+## What you get
+
+### Board explorer
+
+The Boards landing page (`/viewer/`) lists every cloned KiCad board, tagged
+by how it's rendered:
+
+| Tier | Boards | Renderer | Interaction |
+|---|---|---|---|
+| **Interactive** | A2000 Rev 6.2 | KiCanvas (WebGL) | layer toggle · click to select · zoom-to-selection |
+| **SVG fallback** | A500+ Rämixx · A600 Reborn · A3000 (ReAmiga) · A500 keyboard · CD32 controller | `kicad-cli pcb export svg` (top / silk / bottom views) | pan · zoom · highlighted "jump to refdes" callout |
+| **PDF only** | A1200 · CD32 mainboard · A4000 (Acill's KiCad-9-nightly source we can't render) | AmigaWiki PDFs | per-page anchor (`#page=N`) |
+
+Click a board card to open it. The right-hand sidebar has three tabs:
+
+- **Ask** — natural-language symptom advisor (calls the local LLM).
+- **Lookup** — typed `refdes=U175` or `chip=Paula` queries against the
+  structured index.
+- **Search** — FTS5 keyword search across the whole corpus.
+
+Every result in every tab surfaces clickable pills for jumping to the part
+on the PCB *and* the matching place on the schematic.
+
+### Schematic viewer (`/viewer/sch.html`)
+
+When you click `Sch` next to a refdes pill, or click a chip name (e.g.
+**Paula** on A2000), a new tab opens with:
+
+- the relevant KiCad sheet (rendered via `kicad-cli sch export svg`)
+- the target refdes auto-located via the SVG's `<text>` labels
+- a pulsing orange highlight box drawn around it
+- a sidebar listing every refdes on the sheet as clickable pills
+- pan/zoom for navigating freely
+
+For chip-name jumps we use the index built by `extract.kicad_sheets` —
+which reads the actual `(property "Value" ...)` field of each placed
+symbol — so **Paula** on A2000 resolves to **U200**, on ReAmiga 3000 to
+**U400**, etc. The destination is the actual chip on the sheet, not just
+the sheet itself.
+
+### LLM advisor (`/api/advise` and the "Ask" tab)
+
+Pipeline per query (e.g. *"my Amiga 4000 shows a yellow screen on boot"*):
+
+1. **Model inference** — regex against the query picks `A4000`.
+2. **Hybrid retrieval** — `nomic-embed-text` embeds the query and computes
+   cosine against all section embeddings; FTS5 ranks the same query
+   lexically; results are merged (60/40 weight) and boosted +0.10 if the
+   section mentions the inferred model.
+3. **Prompt construction** — top-k sections + the per-model
+   schematic-refdes ground-truth list go into a JSON-schema prompt.
+4. **LLM call** — Ollama `chat` with `format=json` and temperature 0.1.
+5. **Validation** — every refdes in the response is checked against the
+   model's schematic; hallucinated refdes are moved to
+   `refdes_unvalidated` so the UI can show "⚠ not in schematic" rather
+   than rendering a broken jump button.
+
+The result includes:
+
+- a one-paragraph `summary`
+- a list of `checks`, each with `step`, `refdes`, `chip`, `why`,
+  `schematic` (PDF filename), `section_id`
+- `jump_targets` for the UI (deduped, validated)
+- the source sections used so the user can read the original prose
+
+---
+
+## Setup in detail
+
+### 1. Python environment
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+### 2. KiCad (for SVG rendering of legacy boards)
+
+Install [KiCad 9](https://www.kicad.org/download/). On macOS the standard
+`.app` install places `kicad-cli` at:
+
+```
+/Applications/KiCad/KiCad.app/Contents/MacOS/kicad-cli
+```
+
+If your install is elsewhere, edit `kicad/_build_svg_cache.py` and update
+the `KICAD_CLI` constant.
+
+### 3. Ollama (for the LLM advisor)
+
+Install [Ollama](https://ollama.com/) and start the daemon. Pull the
+models we use:
+
+```bash
+ollama pull nomic-embed-text        # 137M F16 embeddings
+ollama pull llama3.2                # fast chat model (~3.5 GB)
+ollama pull nemotron                # optional — much higher quality (~42 GB Q4)
+```
+
+The Python side talks to Ollama via plain HTTP. By default we hit
+`http://127.0.0.1:11434`; override via `OLLAMA_URL` if Ollama runs on
+another host (e.g. `OLLAMA_URL=http://spark.hitorro.local:11434`).
+
+### 4. Vendor KiCanvas
+
+```bash
+bash scripts/setup_vendor.sh
+```
+
+This downloads `viewer/vendor/kicanvas.js` once so the viewer doesn't need
+internet at runtime.
+
+### 5. KiCad board sources + SVG cache
+
+```bash
+bash scripts/setup_kicad.sh
+```
+
+Clones (shallow):
+
+- `rhaamo/kicad-amiga2000` → `kicad/amiga2000-rev6.2`     (KiCad 7)
+- `iansbremner/ReAmiga-3000---KiCAD` → `kicad/reamiga-3000` (KiCad 5)
+- `SukkoPera/Raemixx500` → `kicad/ramixx500`               (KiCad 5)
+- `istedman/A600Reborn` → `kicad/a600reborn`               (KiCad 5)
+- `Acill/A4000RevB` → `kicad/a4000-acill`                  (KiCad 9 nightly — partial)
+- `scratje/a4000` → `kicad/a4000-revB`                     (EAGLE; not renderable)
+- `arananet/A4000db` → `kicad/a4000-daughterboard`         (gerbers only)
+- `BleuLlama/AmigaSchematics` → `kicad/bleullama-amigaschematics`
+
+Then runs `kicad/_inventory.py` (writes a manifest) and
+`kicad/_build_svg_cache.py` (renders ~130 SVGs, ~165 MB total, into
+`kicad/_svg_cache/`).
+
+### 6. Corpus mirror + indexes
+
+```bash
+bash scripts/setup_corpus.sh
+```
+
+Stages:
+
+1. `crawl/mirror_hertell.sh` — wget mirror of `wordpress.hertell.nu` to
+   `raw/hertell/<YYYY-MM-DD>/`. Polite 0.5 s/req. Typically ~2.5 GB.
+2. `crawl/mirror_amigawiki_schematics.sh` — fetches 23 schematic PDFs to
+   `raw/amigawiki/<YYYY-MM-DD>/pdfs/`.
+3. `extract.run_hertell` — parses HTML to `processed/hertell/posts.jsonl`
+   (per-section records).
+4. `extract.pdf_refdes` + `extract.pdf_refdes_pages` — schematic ground
+   truth + per-page refdes index from the PDFs.
+5. `api.db` — builds `processed/knowledge.sqlite` (sections, FTS5,
+   refdes/chip/model indexes, schematic ground truth).
+6. `extract.embed` — embeds every section with `nomic-embed-text` and
+   stores 768-D vectors as blobs.
+7. `extract.board_positions` — parses every `.kicad_pcb` for footprint
+   `(refdes, x, y)` and writes `processed/board_positions.json`. Used by
+   the SVG viewer to pan-and-highlight.
+8. `extract.kicad_sheets` — parses every `.kicad_sch` and legacy `.sch`
+   for `(refdes, sheet, value)` and writes `processed/kicad_sheets.json`.
+   Used by the chip-name jumps.
+
+The whole thing is idempotent — re-running picks up where it left off and
+only does what's actually new.
+
+---
+
+## Running the app
+
+```bash
+uvicorn api.server:app --host 127.0.0.1 --port 8765
+```
+
+Useful endpoints (all GET unless noted):
+
+- [`/viewer/`](http://127.0.0.1:8765/viewer/) — board landing page
+- [`/viewer/board.html?board=amiga2000-rev6.2&pcb=amiga2000.kicad_pcb`](http://127.0.0.1:8765/viewer/board.html?board=amiga2000-rev6.2&pcb=amiga2000.kicad_pcb) — interactive
+- [`/viewer/board-svg.html?board=ramixx500&view=top`](http://127.0.0.1:8765/viewer/board-svg.html?board=ramixx500&view=top) — SVG fallback
+- [`/viewer/sch.html?svg=...&refdes=U200`](http://127.0.0.1:8765/viewer/sch.html) — schematic viewer
+- `/api/stats` — corpus summary
+- `/api/llm/health` — verifies the configured Ollama is reachable
+- `/docs` — FastAPI's interactive Swagger UI
+
+---
+
+## Configuration
+
+Everything is read from environment variables:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `OLLAMA_URL` | `http://127.0.0.1:11434` | Base URL of the Ollama daemon |
+| `EMBED_MODEL` | `nomic-embed-text` | Embedding model name |
+| `CHAT_MODEL` | `llama3.2:latest` | Default chat model for `/api/advise` |
+| `LOG_LEVEL` | `INFO` | Python logger level (`DEBUG`/`INFO`/`WARNING`) |
+
+To use a remote Ollama (e.g. a workstation on the LAN):
+
+```bash
+OLLAMA_URL=http://spark.hitorro.local:11434 \
+CHAT_MODEL=nemotron:latest \
+  uvicorn api.server:app --host 127.0.0.1 --port 8765
+```
+
+`GET /api/llm/health` will then report `reachable=true` with the model
+list from that host.
+
+---
+
+## Re-running the crawl
+
+The crawl scripts under `crawl/` are designed to be re-run safely. They
+write into a per-date directory (`raw/<source>/<YYYY-MM-DD>/`), so an old
+mirror can sit alongside a fresh one for diffing.
+
+- `crawl/mirror_hertell.sh` — wget `--mirror` (timestamping; skips
+  unchanged files automatically).
+- `crawl/mirror_amigawiki_schematics.sh` — curl-based, skips existing
+  PDFs.
+- `crawl/vcfed_spider.py` — Scrapy spider for the VCFED Amiga subforum
+  (open, no robots.txt; not yet integrated into `setup_corpus.sh` — run
+  manually with `scrapy runspider crawl/vcfed_spider.py …`).
+- `crawl/lemon_amiga_spider.py.disabled` — Lemon Amiga is `robots: Disallow:
+  /` for everyone except major search engines. Spider written but disabled
+  out of respect; rename to `.py` to use it if you have permission.
+
+EAB (`eab.abime.net`) is reachable but sits behind Anubis JS proof-of-work;
+plain Scrapy gets the bot interstitial. Documented in
+[`docs/02-crawl-sources.md`](docs/02-crawl-sources.md). Future work will
+add a Playwright-based EAB crawler.
+
+After a fresh crawl, re-run the extractor + index builders:
+
+```bash
+python3 -m extract.run_hertell
+python3 -m api.db
+python3 -m extract.embed
+```
+
+---
+
+## API endpoints
+
+| Path | Returns |
+|---|---|
+| `GET /api/stats` | corpus counters + top refdes (with schematic-validation flag) |
+| `GET /api/search?q=...` | FTS5 keyword search, results carry the section's refdes/chips |
+| `GET /api/issues?refdes=U175[&chip=Paula][&model=A4000]` | structured lookup, validated against schematic |
+| `GET /api/section/{id}` | full text + refdes/chips/models/pdfs of one section |
+| `POST /api/advise` (and `GET ?q=...`) | LLM advisor |
+| `GET /api/refdes/{refdes}` | cross-source view: schematic models + forum mentions |
+| `GET /api/schematic-pages?refdes=X[&model=A4000][&board=...]` | PDF page + KiCad sheet matches |
+| `GET /api/board-positions/{board}` | refdes → (x_mm, y_mm) + viewbox for PCB pan-to |
+| `GET /api/board-sheets/{board}` | KiCad sheet list + `chip → {refdes, sheet, svg}` map |
+| `GET /api/boards` | board manifest (model, label, render kind) |
+| `GET /api/llm/health` | Ollama reachability + model list at the configured URL |
+
+Swagger UI: [`/docs`](http://127.0.0.1:8765/docs).
+
+---
+
+## Project layout
+
+```
+amiga_tech_help/
+├── api/                  FastAPI server, SQLite DB, advisor, logging
+│   ├── server.py           HTTP endpoints + static mounts
+│   ├── advise.py           hybrid retrieval + LLM call + validation
+│   ├── db.py               schema + JSONL loader
+│   ├── llm.py              thin Ollama client (chat + embed)
+│   ├── logging_config.py   stderr + file logging
+│   └── search_cli.py       offline CLI for the index
+├── crawl/                One mirror script or spider per source
+│   ├── mirror_hertell.sh
+│   ├── mirror_amigawiki_schematics.sh
+│   ├── vcfed_spider.py
+│   └── lemon_amiga_spider.py.disabled
+├── extract/              Parsing + indexing
+│   ├── wp_parse.py         WordPress HTML → sections
+│   ├── refdes.py           refdes / chip / model regex library
+│   ├── run_hertell.py      Stage 2 batch entry point
+│   ├── pdf_refdes.py       per-PDF refdes ground truth
+│   ├── pdf_refdes_pages.py per-page refdes index
+│   ├── embed.py            section embeddings via Ollama
+│   ├── board_positions.py  .kicad_pcb → refdes (x, y) map
+│   └── kicad_sheets.py     .kicad_sch → refdes + chip-name index
+├── kicad/                KiCad sources + SVG cache (gitignored except scripts)
+│   ├── _inventory.py
+│   └── _build_svg_cache.py
+├── viewer/               Static UI
+│   ├── index.html          board landing page
+│   ├── board.html          interactive (KiCanvas) board viewer
+│   ├── board-svg.html      SVG fallback board viewer
+│   ├── sch.html            schematic viewer (KiCanvas-style pan/zoom on SVG)
+│   ├── schematics.html     PDF index
+│   ├── ask-tab.js          LLM advisor sidebar shared component
+│   ├── ask-tab.css
+│   ├── kicanvas-relay.js   bridges KiCanvas's internal Viewer events to the host element
+│   └── vendor/             KiCanvas runtime (gitignored — fetched by setup_vendor.sh)
+├── tests/                pytest suite
+├── docs/                 Architecture and source-status notes
+├── scripts/              Setup scripts (`setup_*.sh`)
+├── raw/                  Crawled bytes (gitignored)
+├── processed/            JSONL + SQLite + JSON indexes (gitignored)
+├── logs/                 API log (gitignored)
+├── requirements.txt
+├── pytest.ini
+└── README.md
+```
+
+For an architectural deep dive — including the data flow diagram, validator
+design, and the rationale for `kicad-cli`-based SVG fallback — see
+[ARCHITECTURE.md](ARCHITECTURE.md).
+
+---
+
+## Tests
+
+```bash
+python3 -m pytest tests/
+```
+
+Four cases (one purely unit, three end-to-end against the real LLM):
+
+- `test_yellow_screen_a4000` — asserts model inference, response shape, and
+  that every suggested refdes for A4000 actually exists in the A4000
+  schematic ground truth.
+- `test_no_audio_a1200` — same shape, scoped to A1200.
+- `test_advise_with_unknown_model_falls_back` — model inference returns
+  None; pipeline still produces a valid response.
+- `test_validator_strips_hallucinated_refdes` — fast unit test with a
+  monkey-patched LLM; confirms `ZZZ9999` ends up in `refdes_unvalidated`.
+
+The three E2E tests require Ollama + `llama3.2` to be available.
+
+---
+
+## Troubleshooting
+
+| Symptom | Likely cause / fix |
+|---|---|
+| `/api/llm/health` returns `reachable: false` | Ollama not running, or `OLLAMA_URL` wrong. `curl $OLLAMA_URL/api/tags` to confirm. |
+| Advisor returns "LLM error: HTTP 500" | The chat model isn't pulled. `ollama pull llama3.2`. |
+| Interactive board page is blank | KiCanvas couldn't parse the PCB. Verify it's KiCad 6 or 7 — KiCad 5 needs the SVG fallback (`board-svg.html`), KiCad 9 nightly isn't supported. |
+| `kicad-cli: Failed to load board` | The file's format version is newer than your installed KiCad. Install KiCad 9 nightly or use the SVG fallback. |
+| `📐 Sch` button opens an empty viewer | The KiCad sheet exists but its file is PADS or another binary format (the `Acill/A4000RevB` `.sch` is one example). We can't index it; the PDF fallback should still work. |
+| Search for `CIA` shows no clickable Paula pill | Paula and CIA pills are only clickable on boards where a dedicated sheet exists. On A2000 + ReAmiga 3000 + Rämixx 500 + A600 Reborn — yes. On A4000 — no (Acill sheet is PADS). |
+| The viewer ignores my code changes | Hard-reload (Cmd-Shift-R on macOS). All static assets are served unhashed. |
+| Server log says `dropped unvalidated refdes for model=A4000: ['F12']` | Expected. The validator flagged a false positive in the corpus (e.g. `F12` is a WinUAE keyboard shortcut, not a fuse) and removed it. |
+| Hertell mirror takes hours | First run only. Re-runs use `wget --mirror` timestamping and skip everything that hasn't changed upstream. |
+
+---
+
+## Further reading
+
+- [`docs/01-amigapcb-and-kicanvas.md`](docs/01-amigapcb-and-kicanvas.md) —
+  forensic notes on how amigapcb.org renders, why we don't clone it, and how
+  KiCanvas's embedding API works.
+- [`docs/02-crawl-sources.md`](docs/02-crawl-sources.md) — status of every
+  known Amiga forum/wiki source: reachable, robots-disallowed, Anubis-gated,
+  authentication-required.
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) — component diagram, data flow, DB
+  schema, design rationale.
+- [`TODO.md`](TODO.md) — known gaps and where to go next.
+
+---
+
+## License
+
+TBD. Code in this repository is original. Vendored or cloned third-party
+assets retain their upstream licenses — see each KiCad clone's LICENSE
+file under `kicad/<board>/`. KiCanvas is MIT-licensed. AmigaWiki schematic
+PDFs are mirrored for personal reference only.

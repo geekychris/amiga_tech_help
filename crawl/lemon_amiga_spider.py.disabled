@@ -1,0 +1,111 @@
+"""Scrapy spider for the Lemon Amiga "Software & Hardware" subforum.
+
+Run:
+    cd <repo>
+    scrapy runspider crawl/lemon_amiga_spider.py \
+      -s JOBDIR=raw/lemonamiga/_jobdir \
+      -s DOWNLOAD_DELAY=2 \
+      -s CONCURRENT_REQUESTS=2 \
+      -s USER_AGENT="amiga_knowledge-crawler/0.1 (chris@hitorro.com; personal research)"
+
+Resumable: JOBDIR persists the request queue + dupe filter, so Ctrl-C and
+re-run picks up where it stopped. Output lands in
+    raw/lemonamiga/<YYYY-MM-DD>/forum_f6/<filename>.html
+where <filename> is the URL with `/` and `?` replaced so it's filesystem-safe.
+
+The spider is intentionally simple — just save raw HTML by URL — because
+extraction lives in `extract/`, and we want the crawl re-runnable cheaply
+when extraction logic changes.
+"""
+from __future__ import annotations
+import datetime as _dt
+import os
+import re
+from pathlib import Path
+from urllib.parse import urljoin
+
+import scrapy
+
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _safe_name(url: str) -> str:
+    """Turn a URL into a stable, filesystem-safe filename."""
+    s = re.sub(r"^https?://", "", url)
+    s = re.sub(r"[^A-Za-z0-9._=?&-]+", "_", s)
+    if not s.endswith(".html"):
+        s += ".html"
+    return s
+
+
+class LemonAmigaSpider(scrapy.Spider):
+    name = "lemon_amiga"
+    allowed_domains = ["lemonamiga.com"]
+
+    # Software & Hardware subforum.
+    start_urls = ["https://www.lemonamiga.com/forum/viewforum.php?f=6"]
+
+    custom_settings = {
+        # Polite by default. Override on CLI with -s if needed.
+        "DOWNLOAD_DELAY": 2,
+        "CONCURRENT_REQUESTS": 2,
+        "CONCURRENT_REQUESTS_PER_DOMAIN": 2,
+        "RETRY_TIMES": 3,
+        "AUTOTHROTTLE_ENABLED": True,
+        "AUTOTHROTTLE_TARGET_CONCURRENCY": 1.5,
+        # Keep raw bytes on disk — no item pipeline.
+        "LOG_LEVEL": "INFO",
+        "HTTPCACHE_ENABLED": False,
+        # Many phpBB UI variants set noindex/nofollow on session URLs; obey.
+        "ROBOTSTXT_OBEY": True,
+    }
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.date = _dt.datetime.utcnow().strftime("%Y-%m-%d")
+        self.out_dir = REPO_ROOT / "raw" / "lemonamiga" / self.date / "forum_f6"
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+
+    # ----- parsing -----------------------------------------------------------
+
+    def parse(self, response):
+        """Forum index page: emit thread requests + next-page request."""
+        # 1) Save the forum listing itself so we can later reconstruct
+        #    forum metadata (sticky markers, view counts, post counts).
+        self._save(response)
+
+        # 2) Thread links: phpBB renders `viewtopic.php?...&t=NNNN`.
+        thread_links = set()
+        for href in response.css("a::attr(href)").getall():
+            if "viewtopic.php" in href and "t=" in href:
+                # Drop session SID parameters to dedupe.
+                href = re.sub(r"&sid=[A-Za-z0-9]+", "", href)
+                href = re.sub(r"sid=[A-Za-z0-9]+&?", "", href)
+                thread_links.add(urljoin(response.url, href))
+        for url in thread_links:
+            yield scrapy.Request(url, callback=self.parse_thread)
+
+        # 3) Pagination: phpBB uses `start=NN` in viewforum URLs.
+        for href in response.css("a::attr(href)").getall():
+            if "viewforum.php" in href and "f=6" in href and "start=" in href:
+                yield response.follow(href, callback=self.parse)
+
+    def parse_thread(self, response):
+        """Thread page: save HTML, follow pagination."""
+        self._save(response)
+
+        # Thread-internal pagination uses `start=NN` on viewtopic too.
+        for href in response.css("a::attr(href)").getall():
+            if "viewtopic.php" in href and "start=" in href:
+                yield response.follow(href, callback=self.parse_thread)
+
+    # ----- IO ----------------------------------------------------------------
+
+    def _save(self, response):
+        path = self.out_dir / _safe_name(response.url)
+        # Don't re-write the same URL; this saves IO during resume.
+        if path.exists() and path.stat().st_size > 0:
+            return
+        path.write_bytes(response.body)
+        self.logger.info("saved %s (%d bytes)", path.name, len(response.body))

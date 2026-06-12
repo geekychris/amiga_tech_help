@@ -1,0 +1,40 @@
+# --- Crawled / generated data (multi-GB; reproducible via crawl scripts) ---
+raw/
+processed/
+logs/
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+
+# --- KiCad sources & SVG cache (cloned/built by scripts/setup_kicad.sh) ---
+# Keep the helper scripts; ignore every cloned repo, the inventory, and the
+# rendered SVG cache.
+kicad/*
+!kicad/_inventory.py
+!kicad/_build_svg_cache.py
+!kicad/.gitkeep
+
+# --- Vendored runtime (re-download via scripts/setup_vendor.sh) ---
+viewer/vendor/
+
+# --- Python ---
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# --- Editor / OS ---
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# --- Secrets / local config ---
+.env
+.env.*
+!.env.example

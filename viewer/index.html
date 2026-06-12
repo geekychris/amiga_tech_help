@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Amiga Knowledge — Boards</title>
+<style>
+  :root { color-scheme: dark; }
+  body {
+    margin: 0; font: 14px/1.45 system-ui, -apple-system, sans-serif;
+    background: #111; color: #ddd;
+  }
+  header { padding: 12px 20px; border-bottom: 1px solid #333; display: flex; align-items: baseline; gap: 16px; }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  header .sub { color: #888; font-size: 13px; }
+  nav { padding: 12px 20px; border-bottom: 1px solid #333; }
+  nav a { color: #6cf; margin-right: 16px; text-decoration: none; font-size: 13px; }
+  main { padding: 20px; }
+  section { margin-bottom: 32px; }
+  section h2 { font-size: 13px; color: #888; font-weight: 500; text-transform: uppercase; letter-spacing: 0.06em; margin: 0 0 12px; }
+  .grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); }
+  .card { background: #1a1a1a; border: 1px solid #2a2a2a; border-radius: 6px; padding: 14px; }
+  .card h3 { margin: 0 0 2px; font-size: 14px; }
+  .card .meta { color: #888; font-size: 11px; margin-bottom: 10px; }
+  .card .origin { color: #666; font-size: 11px; font-style: italic; margin-bottom: 10px; }
+  .card .actions a { color: #6cf; text-decoration: none; display: block; font-size: 13px; margin-top: 4px; }
+  .card .actions a:hover { text-decoration: underline; }
+  .badge { display:inline-block; padding:1px 7px; border-radius:99px; font-size:10px; font-weight:600; text-transform:uppercase; letter-spacing:0.04em; margin-right:4px; }
+  .b-live { background:#143; color:#6f9; }
+  .b-svg  { background:#143352; color:#6cf; }
+  .b-pdf  { background:#332; color:#fc6; }
+  .b-none { background:#322; color:#fa8; }
+  footer { padding: 20px; color: #666; font-size: 12px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Amiga Knowledge</h1>
+  <span class="sub">Hardware repair knowledge base + board explorer · pre-alpha</span>
+</header>
+
+<nav>
+  <a href="./index.html">Boards</a>
+  <a href="./schematics.html">Schematics (PDF)</a>
+</nav>
+
+<main>
+
+<section>
+  <h2>Interactive boards (KiCanvas)</h2>
+  <div class="grid">
+    <div class="card">
+      <h3>Amiga 2000 Rev 6.2</h3>
+      <div class="meta">KiCad 7 · rhaamo recreation</div>
+      <p><span class="badge b-live">interactive</span></p>
+      <div class="actions">
+        <a href="./board.html?board=amiga2000-rev6.2&pcb=amiga2000.kicad_pcb">Open PCB →</a>
+        <a href="./board.html?board=amiga2000-rev6.2&pcb=amiga2000.kicad_sch">Open schematic →</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Static boards (KiCad CLI → SVG fallback)</h2>
+  <p style="color:#888;max-width:60ch;margin:-4px 0 14px;font-size:12px;">
+    These KiCad sources predate KiCanvas's supported format (most are KiCad 5).
+    Rendered to SVG via the installed KiCad 9 CLI. Pan/zoom works, but no
+    layer toggle or part hover — knowledge sidebar still functions.
+  </p>
+  <div class="grid">
+
+    <div class="card">
+      <h3>Rämixx 500 (A500+ Rev 8A.1)</h3>
+      <div class="meta">KiCad 5 · SukkoPera</div>
+      <div class="origin">100% open-source recreation, CC BY-NC-SA</div>
+      <p><span class="badge b-svg">svg</span></p>
+      <div class="actions">
+        <a href="./board-svg.html?board=ramixx500&view=top">PCB (top) →</a>
+        <a href="./board-svg.html?board=ramixx500&view=silk">PCB (silk) →</a>
+        <a href="./board-svg.html?board=ramixx500&view=bottom">PCB (bottom) →</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>A600 Reborn</h3>
+      <div class="meta">KiCad 5 · istedman / Mick @ EAB</div>
+      <div class="origin">Recapture + S-Video mod, works & boots</div>
+      <p><span class="badge b-svg">svg</span></p>
+      <div class="actions">
+        <a href="./board-svg.html?board=a600reborn&view=top">PCB (top) →</a>
+        <a href="./board-svg.html?board=a600reborn&view=silk">PCB (silk) →</a>
+        <a href="./board-svg.html?board=a600reborn&view=bottom">PCB (bottom) →</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>ReAmiga 3000TH</h3>
+      <div class="meta">KiCad 5 · Hertell / iansbremner</div>
+      <div class="origin">Hertell's A3000 recreation, KiCad-port</div>
+      <p><span class="badge b-svg">svg</span></p>
+      <div class="actions">
+        <a href="./board-svg.html?board=reamiga-3000&view=top">PCB (top) →</a>
+        <a href="./board-svg.html?board=reamiga-3000&view=silk">PCB (silk) →</a>
+        <a href="./board-svg.html?board=reamiga-3000&view=bottom">PCB (bottom) →</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Amiga peripherals</h3>
+      <div class="meta">KiCad 5 · BleuLlama</div>
+      <div class="origin">A500 keyboard, CD32 controller, Jaguar pad</div>
+      <p><span class="badge b-svg">svg</span></p>
+      <div class="actions">
+        <a href="./board-svg.html?board=bleullama-amigaschematics&view=top">PCBs (top) →</a>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<section>
+  <h2>No KiCad source yet</h2>
+  <p style="color:#888;max-width:60ch;margin:-4px 0 14px;font-size:12px;">
+    No open-source KiCad mainboard recreation exists for these (as of this scan).
+    For now, fall back to the original AmigaWiki PDF schematics.
+  </p>
+  <div class="grid">
+
+    <div class="card">
+      <h3>Amiga 1200</h3>
+      <div class="meta">no KiCad mainboard</div>
+      <div class="origin">ReAmiga 1200 (Hertell) is Sprint Layout, not yet ported</div>
+      <p><span class="badge b-pdf">pdf only</span></p>
+      <div class="actions">
+        <a href="../raw/amigawiki/2026-06-11/pdfs/A1200_R1.pdf">A1200 Rev 1 PDF →</a>
+        <a href="../raw/amigawiki/2026-06-11/pdfs/A1200_R2.pdf">A1200 Rev 2 PDF →</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>CD32</h3>
+      <div class="meta">no KiCad mainboard</div>
+      <div class="origin">BleuLlama only has CD32 controller (joystick) KiCad</div>
+      <p><span class="badge b-pdf">pdf only</span></p>
+      <div class="actions">
+        <a href="../raw/amigawiki/2026-06-11/pdfs/CD32_R3.pdf">CD32 Rev 3 PDF →</a>
+        <a href="../raw/amigawiki/2026-06-11/pdfs/CD32_R4.pdf">CD32 Rev 4 PDF →</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Amiga 1000</h3>
+      <div class="meta">no KiCad and no AmigaWiki PDF</div>
+      <div class="origin">Tracked: needs an alternate schematic source</div>
+      <p><span class="badge b-none">none</span></p>
+    </div>
+
+    <div class="card">
+      <h3>A4000 (Acill Replica)</h3>
+      <div class="meta">KiCad 9 nightly format</div>
+      <div class="origin">File version 20260206 is newer than installed kicad-cli (9.0.2) — can't render here</div>
+      <p><span class="badge b-none">incompatible</span></p>
+    </div>
+
+    <div class="card">
+      <h3>A4000 Rev B (scratje)</h3>
+      <div class="meta">EAGLE .brd, not KiCad</div>
+      <div class="origin">Needs EAGLE-to-KiCad conversion before we can render</div>
+      <p><span class="badge b-none">eagle</span></p>
+    </div>
+
+    <div class="card">
+      <h3>A4000 Daughterboard (arananet)</h3>
+      <div class="meta">Gerbers + docs only</div>
+      <div class="origin">No editable source files in the repo</div>
+      <p><span class="badge b-none">no source</span></p>
+    </div>
+
+  </div>
+</section>
+
+</main>
+
+<footer>
+  Interactive boards rendered with <a href="https://kicanvas.org/" style="color:#6cf;">KiCanvas</a>. SVG fallback rendered with <code>kicad-cli</code> (KiCad 9). Original schematic PDFs courtesy of <a href="https://www.amigawiki.org/doku.php?id=en:service:schematics" style="color:#6cf;">AmigaWiki</a>.
+</footer>
+</body>
+</html>

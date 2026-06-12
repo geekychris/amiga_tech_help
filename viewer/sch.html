@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Schematic viewer</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: #111; color: #ddd;
+    font: 14px/1.45 system-ui, -apple-system, sans-serif;
+    display: grid;
+    grid-template-rows: auto 1fr;
+    grid-template-columns: 1fr 360px;
+    grid-template-areas: "header header" "viewer sidebar";
+  }
+  header {
+    grid-area: header;
+    padding: 8px 16px; border-bottom: 1px solid #333;
+    display: flex; align-items: baseline; gap: 12px;
+  }
+  header a { color: #6cf; font-size: 13px; text-decoration: none; }
+  header h1 { font-size: 14px; margin: 0; font-weight: 600; }
+  header .meta { color: #888; font-size: 12px; }
+  header .pill { background: #1a2a3a; color: #6cf; padding: 2px 8px;
+                 border-radius: 99px; font-size: 11px; font-family: ui-monospace, Menlo, monospace; }
+  header .actions { margin-left: auto; display: flex; gap: 6px; }
+  header button {
+    background: #222; color: #ddd; border: 1px solid #333;
+    border-radius: 4px; padding: 4px 10px; font-size: 12px; cursor: pointer;
+  }
+  #viewer-pane {
+    grid-area: viewer; background: #0d0d0d; overflow: hidden; min-width: 0;
+    position: relative; cursor: grab;
+  }
+  #viewer-pane.dragging { cursor: grabbing; }
+  #svg-host {
+    position: absolute; left: 0; top: 0;
+    transform-origin: 0 0; width: 100%; height: 100%;
+  }
+  #svg-host svg { display: block; max-width: none; max-height: none; }
+  #sidebar { grid-area: sidebar; border-left: 1px solid #333; padding: 16px; overflow-y: auto; }
+  #sidebar h2 {
+    font-size: 11px; margin: 0 0 8px; color: #888; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.06em;
+  }
+  #sidebar h2:not(:first-child) { margin-top: 22px; }
+  .find-form input {
+    width: 100%; box-sizing: border-box;
+    background: #222; color: #ddd; border: 1px solid #333;
+    border-radius: 4px; padding: 7px 10px;
+    font: 13px ui-monospace, Menlo, monospace;
+  }
+  .find-form input:focus { outline: none; border-color: #6cf; }
+  .other-refdes { display: flex; flex-wrap: wrap; gap: 4px; }
+  .other-refdes .rd {
+    display: inline-block; padding: 1px 6px; border-radius: 99px;
+    background: #1a2a3a; color: #6cf; font-family: ui-monospace, Menlo, monospace;
+    font-size: 11px; cursor: pointer; user-select: none;
+  }
+  .other-refdes .rd:hover { background: #234; color: #9df; }
+  #status { color: #888; font-size: 12px; }
+  #zoom-readout {
+    position: absolute; right: 12px; bottom: 12px;
+    background: rgba(0,0,0,0.6); color:#ccc; font-size:11px;
+    padding: 4px 8px; border-radius: 4px; font-family: ui-monospace, Menlo, monospace;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <a id="back" href="./index.html">← Boards</a>
+  <h1 id="title">Schematic</h1>
+  <span class="pill" id="refdes-pill"></span>
+  <span class="meta" id="meta"></span>
+  <div class="actions">
+    <button id="zoom-out">−</button>
+    <button id="zoom-fit">fit</button>
+    <button id="zoom-in">+</button>
+  </div>
+</header>
+
+<div id="viewer-pane">
+  <div id="svg-host"></div>
+  <div id="zoom-readout">— %</div>
+</div>
+
+<aside id="sidebar">
+  <h2>Find part</h2>
+  <form class="find-form" onsubmit="event.preventDefault(); findRefdes(document.getElementById('inp-find').value)">
+    <input id="inp-find" placeholder="e.g. U200, C443" autocomplete="off">
+  </form>
+  <p id="status">loading…</p>
+
+  <h2>Refdes on this sheet</h2>
+  <div id="others" class="other-refdes"></div>
+</aside>
+
+<script>
+  const params = new URLSearchParams(location.search);
+  // Support both ?svg=PATH and the legacy direct-link form (#refdes=X on
+  // the raw SVG URL) so older bookmarks still work.
+  let svgPath  = params.get('svg');
+  let initialRefdes = params.get('refdes') || (location.hash.match(/refdes=([^&]+)/) || [])[1] || '';
+  const board  = params.get('board') || '';
+  const model  = params.get('model') || '';
+  if (initialRefdes) initialRefdes = decodeURIComponent(initialRefdes);
+
+  document.getElementById('title').textContent = svgPath ? svgPath.split('/').pop() : '(no svg)';
+  document.getElementById('meta').textContent  = board || '';
+  document.getElementById('refdes-pill').textContent = initialRefdes || '';
+
+  // Back link: if board is given, prefer the board viewer; else boards index.
+  if (board) {
+    const a = document.getElementById('back');
+    a.href = `./board-svg.html?board=${encodeURIComponent(board)}&view=top`;
+    a.textContent = `← ${board}`;
+  }
+
+  // ---- pan / zoom ---------------------------------------------------------
+  const pane = document.getElementById('viewer-pane');
+  const host = document.getElementById('svg-host');
+  const readout = document.getElementById('zoom-readout');
+  let scale = 1, tx = 0, ty = 0;
+  let nativeW = 0, nativeH = 0;
+  const FIT_PAD = 16;
+
+  function applyTransform() {
+    host.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+    readout.textContent = `${(scale*100).toFixed(0)} %`;
+    renderHighlight();
+  }
+  function fit() {
+    if (!nativeW || !nativeH) return;
+    const r = pane.getBoundingClientRect();
+    const s = Math.min((r.width - FIT_PAD*2) / nativeW, (r.height - FIT_PAD*2) / nativeH);
+    scale = s;
+    tx = (r.width  - nativeW * scale) / 2;
+    ty = (r.height - nativeH * scale) / 2;
+    applyTransform();
+  }
+
+  pane.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const r = pane.getBoundingClientRect();
+    const mx = e.clientX - r.left, my = e.clientY - r.top;
+    const factor = e.deltaY < 0 ? 1.15 : (1 / 1.15);
+    const newScale = Math.max(0.05, Math.min(30, scale * factor));
+    tx = mx - (mx - tx) * (newScale / scale);
+    ty = my - (my - ty) * (newScale / scale);
+    scale = newScale;
+    applyTransform();
+  }, { passive: false });
+
+  let dragging = false, sx = 0, sy = 0, stx = 0, sty = 0;
+  pane.addEventListener('mousedown', (e) => {
+    dragging = true; sx = e.clientX; sy = e.clientY; stx = tx; sty = ty;
+    pane.classList.add('dragging');
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    tx = stx + (e.clientX - sx);
+    ty = sty + (e.clientY - sy);
+    applyTransform();
+  });
+  window.addEventListener('mouseup', () => { dragging = false; pane.classList.remove('dragging'); });
+
+  document.getElementById('zoom-in').onclick    = () => { scale *= 1.3; applyTransform(); };
+  document.getElementById('zoom-out').onclick   = () => { scale /= 1.3; applyTransform(); };
+  document.getElementById('zoom-fit').onclick   = fit;
+  window.addEventListener('resize', fit);
+
+  // ---- load SVG -----------------------------------------------------------
+  async function loadSvg(url) {
+    const r = await fetch(url);
+    if (!r.ok) {
+      document.getElementById('status').textContent = `failed to load ${url}: ${r.status}`;
+      return;
+    }
+    const text = await r.text();
+    host.innerHTML = text;
+    const svg = host.querySelector('svg');
+    if (!svg) {
+      document.getElementById('status').textContent = 'no <svg> root in response';
+      return;
+    }
+    nativeW = parseFloat(svg.getAttribute('width')) || 1000;
+    nativeH = parseFloat(svg.getAttribute('height')) || 1000;
+    svg.removeAttribute('width');
+    svg.removeAttribute('height');
+    svg.style.width  = nativeW + 'px';
+    svg.style.height = nativeH + 'px';
+    fit();
+    indexRefdes(svg);
+    if (initialRefdes) findRefdes(initialRefdes);
+    document.getElementById('status').textContent = `loaded ${url.split('/').pop()}`;
+  }
+
+  // ---- refdes index inside the SVG ---------------------------------------
+  //
+  // kicad-cli renders schematic text into <text> elements (sometimes one
+  // <text> per character with adjacent positioning — we coalesce). We build
+  // a map { refdes: bounding-box-on-canvas } so findRefdes can pan to it.
+  //
+  let refdesMap = new Map();   // refdes -> {x, y, w, h} in SVG userspace
+  const REFDES_RE = /\b([UCRQDJLYKTSFB]|FB|TP|CN)([0-9]{1,4})\b/;
+
+  function indexRefdes(svg) {
+    refdesMap = new Map();
+    // Gather all <text> with their absolute SVG-coords bounding box.
+    const texts = Array.from(svg.querySelectorAll('text'));
+    for (const t of texts) {
+      const s = (t.textContent || '').trim();
+      if (!s) continue;
+      const m = REFDES_RE.exec(s);
+      if (!m) continue;
+      const rd = (m[1] + m[2]).toUpperCase();
+      try {
+        const bb = t.getBBox();
+        // getBBox is in the element's own local space; we want the SVG
+        // userspace. For kicad-cli output, text elements live in the top
+        // <svg>'s coordinate system so the local box is usable directly.
+        if (!refdesMap.has(rd)) refdesMap.set(rd, { x: bb.x, y: bb.y, w: bb.width, h: bb.height });
+      } catch (_) { /* getBBox can throw on detached elements */ }
+    }
+    // Side panel: list every refdes on this sheet.
+    const others = document.getElementById('others');
+    const all = Array.from(refdesMap.keys()).sort();
+    others.innerHTML = all.map(rd => `<span class="rd" data-rd="${rd}">${rd}</span>`).join('');
+    others.addEventListener('click', (e) => {
+      const t = e.target.closest('.rd');
+      if (t) findRefdes(t.dataset.rd);
+    });
+    document.getElementById('status').textContent =
+      `${refdesMap.size} refdes labels indexed on this sheet`;
+  }
+
+  // ---- find + pan + highlight --------------------------------------------
+  let currentBB = null;
+  function findRefdes(refdes) {
+    if (!refdes) return;
+    const rd = refdes.toUpperCase();
+    const bb = refdesMap.get(rd);
+    if (!bb) {
+      document.getElementById('status').textContent =
+        `"${rd}" not found on this sheet (try another or open the board)`;
+      currentBB = null;
+      renderHighlight();
+      return;
+    }
+    document.getElementById('refdes-pill').textContent = rd;
+    document.getElementById('inp-find').value = rd;
+    currentBB = bb;
+    // Pan & zoom so the part fills a comfortable portion of the viewport.
+    const r = pane.getBoundingClientRect();
+    const pad = 80;
+    const targetScale = Math.min(
+      (r.width  - pad*2) / Math.max(40, bb.w * 4),
+      (r.height - pad*2) / Math.max(40, bb.h * 4),
+      8
+    );
+    scale = Math.max(targetScale, 1.5);
+    const cx = bb.x + bb.w / 2;
+    const cy = bb.y + bb.h / 2;
+    tx = r.width  / 2 - cx * scale;
+    ty = r.height / 2 - cy * scale;
+    applyTransform();
+  }
+
+  function renderHighlight() {
+    let layer = document.getElementById('hl-layer');
+    if (!layer) {
+      layer = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      layer.id = 'hl-layer';
+      layer.style.position = 'absolute'; layer.style.left = '0'; layer.style.top = '0';
+      layer.style.pointerEvents = 'none';
+      layer.setAttribute('width','100%'); layer.setAttribute('height','100%');
+      pane.appendChild(layer);
+    }
+    if (!currentBB) { layer.innerHTML = ''; return; }
+    const bb = currentBB;
+    // Render box around the text + arrow + label, all in screen coords.
+    const sx1 = tx + bb.x * scale, sy1 = ty + bb.y * scale;
+    const sw  = bb.w * scale, sh = bb.h * scale;
+    const pad = Math.max(8, 10 * scale * 0.05);
+    layer.innerHTML = `
+      <rect x="${sx1 - pad}" y="${sy1 - pad}" width="${sw + pad*2}" height="${sh + pad*2}"
+            fill="rgba(255,204,102,0.10)" stroke="#fc6" stroke-width="2.5" rx="2">
+        <animate attributeName="stroke-opacity" values="1;0.45;1" dur="1.4s" repeatCount="indefinite"/>
+      </rect>`;
+  }
+
+  // ---- bootstrap ----------------------------------------------------------
+  if (svgPath) {
+    loadSvg('/' + svgPath.replace(/^\//, ''));
+  } else {
+    document.getElementById('status').textContent = 'no svg= param supplied';
+  }
+</script>
+</body>
+</html>

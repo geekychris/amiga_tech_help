@@ -1,0 +1,242 @@
+/* viewer/ask-tab.js
+ *
+ * Shared "Ask" tab UI. Wires:
+ *   - model picker (llama3.2 / nemotron / custom)
+ *   - per-check action buttons (PCB jump, schematic PDF page, open board)
+ *   - sources list
+ *
+ * Callers wire concrete behavior via callbacks:
+ *   onJump(refdes)            — pan/zoom the current viewer to a refdes
+ *   onPdfPage(pdf, page)      — open a PDF at a specific page
+ *   onSwitchBoard(boardDir)   — navigate to a different board's viewer page
+ *   onAskRefdes(refdes)       — secondary action; pin to lookup tab
+ */
+window.AmigaAsk = (function () {
+  'use strict';
+
+  const esc = (s) => String(s ?? '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'})[c]);
+  const LS_KEY = 'amiga.chatModel';
+
+  // Models we know are present in this user's Ollama install (built from
+  // `ollama list`). Custom URLs/models can be typed in the override box.
+  const KNOWN_MODELS = [
+    { id: '', label: 'default (llama3.2)' },
+    { id: 'llama3.2:latest', label: 'llama3.2 · fast' },
+    { id: 'nemotron:latest', label: 'nemotron 70B · highest quality (slow)' },
+    { id: 'mistral-small:latest', label: 'mistral-small 24B' },
+    { id: 'llama3.3:latest', label: 'llama3.3 70B' },
+    { id: 'qwen2.5-coder:7b', label: 'qwen2.5-coder 7B' },
+    { id: 'deepseek-r1:latest', label: 'deepseek-r1 7B (reasoning)' },
+  ];
+
+  let boardsManifest = null;
+  async function loadBoardsManifest() {
+    if (boardsManifest) return boardsManifest;
+    try {
+      const r = await fetch('/api/boards');
+      boardsManifest = (await r.json()).boards || [];
+    } catch (e) {
+      boardsManifest = [];
+    }
+    return boardsManifest;
+  }
+
+  function boardDirForModel(model) {
+    if (!model || !boardsManifest) return null;
+    const m = model.toUpperCase();
+    const match = boardsManifest.find(b => (b.model || '').toUpperCase() === m);
+    return match ? match : null;
+  }
+
+  function init(opts) {
+    const { root, input, submit, model, currentBoardDir,
+            onJump, onPdfPage, onSwitchBoard, onAskRefdes } = opts;
+    let chatModel = localStorage.getItem(LS_KEY) || '';
+    let lastResponse = null;
+
+    // ---- header controls: model picker ------------------------------------
+    const controls = document.createElement('div');
+    controls.className = 'ask-controls';
+    controls.innerHTML = `
+      <label>Model:
+        <select id="ask-chat-model"></select>
+      </label>
+    `;
+    root.appendChild(controls);
+    const sel = controls.querySelector('#ask-chat-model');
+    for (const m of KNOWN_MODELS) {
+      const o = document.createElement('option');
+      o.value = m.id; o.textContent = m.label;
+      if (m.id === chatModel) o.selected = true;
+      sel.appendChild(o);
+    }
+    sel.addEventListener('change', () => {
+      chatModel = sel.value;
+      localStorage.setItem(LS_KEY, chatModel);
+    });
+
+    // ---- output area ------------------------------------------------------
+    const out = document.createElement('div');
+    out.id = 'ask-output';
+    out.className = 'placeholder';
+    out.textContent = 'ask a symptom — e.g. "yellow screen on boot" or "no audio on my A1200"';
+    root.appendChild(out);
+
+    submit.addEventListener('click', (e) => {
+      e.preventDefault();
+      runQuery(input.value);
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); runQuery(input.value); }
+    });
+
+    loadBoardsManifest();
+
+    async function runQuery(q) {
+      q = (q || '').trim();
+      if (q.length < 3) return;
+      out.classList.remove('placeholder');
+      const modelLabel = chatModel ? esc(chatModel) : 'default';
+      out.innerHTML = `<div class="thinking">thinking via ${modelLabel}…</div>`;
+
+      const url = new URL('/api/advise', location.origin);
+      url.searchParams.set('q', q);
+      if (model) url.searchParams.set('model', model);
+      if (chatModel) url.searchParams.set('chat_model', chatModel);
+
+      try {
+        const r = await fetch(url);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const data = await r.json();
+        lastResponse = data;
+        render(data, q);
+      } catch (e) {
+        out.innerHTML = `<div class="ask-error">advisor error: ${esc(e.message)}</div>`;
+      }
+    }
+
+    function buttonsForRefdes(refdes, schPdf) {
+      if (!refdes) return '';
+      // PCB jump (current viewer)
+      const pcbBtn = `<button class="ask-jump" data-rd="${esc(refdes)}"
+                       title="pan & highlight on PCB">📍 ${esc(refdes)} on PCB</button>`;
+      // Schematic jump (via /api/schematic-pages)
+      const schBtn = `<button class="ask-sch" data-rd="${esc(refdes)}"
+                       data-pdf="${esc(schPdf || '')}"
+                       title="open schematic at the page that contains ${esc(refdes)}">📐 ${esc(refdes)} on schematic</button>`;
+      return pcbBtn + ' ' + schBtn;
+    }
+
+    async function render(data, q) {
+      if (data._error) {
+        out.innerHTML = `<div class="ask-error">${esc(data._error)}</div>`;
+        return;
+      }
+      await loadBoardsManifest();
+
+      const inferredBoardCard = (() => {
+        const target = boardDirForModel(data.model);
+        if (!target) return '';
+        if (currentBoardDir && target.dir === currentBoardDir) return '';
+        const action = target.kicanvas
+          ? `<button class="ask-switch" data-dir="${esc(target.dir)}" data-pcb="${esc(target.pcb)}" data-kind="interactive">Open ${esc(target.label)} (interactive)</button>`
+          : `<button class="ask-switch" data-dir="${esc(target.dir)}" data-kind="svg">Open ${esc(target.label)} (SVG)</button>`;
+        return `<div class="ask-switchcard">${action}</div>`;
+      })();
+
+      const checks = (data.checks || []).map((c, i) => {
+        // Normalise refdes; the LLM sometimes returns an array.
+        const rds = Array.isArray(c.refdes) ? c.refdes
+                  : (c.refdes ? [c.refdes] : []);
+        const buttons = rds.map(rd => buttonsForRefdes(rd, c.schematic)).join(' ');
+        const chipBadge = c.chip ? `<span class="ask-chip">${esc(c.chip)}</span>` : '';
+        const why = c.why ? `<div class="ask-why">${esc(c.why)}</div>` : '';
+        const pdfBtn = c.schematic
+          ? `<button class="ask-pdf" data-pdf="${esc(c.schematic)}" title="open ${esc(c.schematic)}">📄 ${esc(c.schematic)}</button>`
+          : '';
+        return `<li class="ask-check">
+                  <div class="ask-step">${i+1}. ${esc(c.step || '')}</div>
+                  ${why}
+                  <div class="ask-meta">${buttons} ${chipBadge} ${pdfBtn}</div>
+                </li>`;
+      }).join('');
+
+      const targets = (data.jump_targets || []).map(t => {
+        if (t.kind === 'refdes') {
+          return buttonsForRefdes(t.value, null);
+        }
+        if (t.kind === 'pdf') {
+          return `<button class="ask-pdf" data-pdf="${esc(t.value)}">📄 ${esc(t.value)}</button>`;
+        }
+        return '';
+      }).join(' ');
+
+      const sources = (data.sources || []).map(s => `
+        <a class="ask-source" href="${esc(s.source_url)}" target="_blank"
+           title="score ${s.score}">${esc(s.title)} · ${esc(s.heading) || '(intro)'}</a>
+      `).join('');
+
+      const modelPill = data.model
+        ? `<span class="ask-modelpill">${esc(data.model)}</span>`
+        : '';
+
+      out.innerHTML = `
+        ${inferredBoardCard}
+        <div class="ask-summary">${modelPill}${esc(data.summary || '')}</div>
+        <div class="ask-section-label">Checks</div>
+        <ol class="ask-checks">${checks || '<li class="placeholder">no specific checks returned</li>'}</ol>
+        ${targets ? `<div class="ask-section-label">Quick jumps</div><div class="ask-targets">${targets}</div>` : ''}
+        <div class="ask-section-label">Sources</div>
+        <div class="ask-sources">${sources}</div>
+      `;
+
+      // Wire up buttons.
+      out.querySelectorAll('button.ask-jump').forEach(b => {
+        b.addEventListener('click', () => onJump && onJump(b.dataset.rd));
+      });
+      out.querySelectorAll('button.ask-sch').forEach(b => {
+        b.addEventListener('click', () => doSchematicJump(b.dataset.rd, b.dataset.pdf || null, data.model));
+      });
+      out.querySelectorAll('button.ask-pdf').forEach(b => {
+        b.addEventListener('click', () => onPdfPage && onPdfPage(b.dataset.pdf, null));
+      });
+      out.querySelectorAll('button.ask-switch').forEach(b => {
+        b.addEventListener('click', () => onSwitchBoard && onSwitchBoard(b.dataset.dir, b.dataset.pcb, b.dataset.kind));
+      });
+    }
+
+    async function doSchematicJump(refdes, pdfHint, model) {
+      const url = new URL('/api/schematic-pages', location.origin);
+      url.searchParams.set('refdes', refdes);
+      if (model) url.searchParams.set('model', model);
+      if (currentBoardDir) url.searchParams.set('board', currentBoardDir);
+      try {
+        const r = await fetch(url);
+        const data = await r.json();
+        // Prefer KiCad sheet for the currently-open board.
+        const kicad = (data.kicad_matches || [])[0];
+        if (kicad && kicad.svg_path) {
+          const url = `./sch.html?svg=${encodeURIComponent(kicad.svg_path)}`
+                    + `&refdes=${encodeURIComponent(refdes)}`
+                    + (currentBoardDir ? `&board=${encodeURIComponent(currentBoardDir)}` : '')
+                    + (model ? `&model=${encodeURIComponent(model)}` : '');
+          window.open(url, '_blank');
+          return;
+        }
+        // Fall back to the AmigaWiki PDF at the right page.
+        const pdfs = data.pdf_matches || [];
+        let pick = pdfHint ? pdfs.find(m => m.pdf === pdfHint) : null;
+        pick = pick || pdfs[0];
+        if (!pick) {
+          if (pdfHint && onPdfPage) onPdfPage(pdfHint, null);
+          return;
+        }
+        if (onPdfPage) onPdfPage(pick.pdf, pick.page);
+      } catch (e) {
+        console.warn('schematic-pages fetch failed', e);
+      }
+    }
+  }
+
+  return { init };
+})();

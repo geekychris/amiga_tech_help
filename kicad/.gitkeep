@@ -1,0 +1,8 @@
+# kicad/ holds:
+#   - _inventory.py        helper: builds kicad/_inventory.json from cloned repos
+#   - _build_svg_cache.py  helper: runs kicad-cli to render PCBs/sheets to SVG
+#   - <board_dir>/         (gitignored) cloned third-party KiCad recreations
+#   - _inventory.json      (gitignored) generated manifest
+#   - _svg_cache/          (gitignored) rendered SVG outputs
+#
+# Run scripts/setup_kicad.sh after cloning this repo to populate the boards.

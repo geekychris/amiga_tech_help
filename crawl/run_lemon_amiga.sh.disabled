@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Wrapper to launch the Lemon Amiga "Software & Hardware" Scrapy spider.
+# Resumable via JOBDIR. Polite by default.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DATE="$(date -u +%Y-%m-%d)"
+JOBDIR="$ROOT/raw/lemonamiga/_jobdir"
+
+mkdir -p "$JOBDIR"
+
+UA="amiga_knowledge-crawler/0.1 (chris@hitorro.com; personal research)"
+
+cd "$ROOT"
+
+scrapy runspider crawl/lemon_amiga_spider.py \
+  -s JOBDIR="$JOBDIR" \
+  -s DOWNLOAD_DELAY=2 \
+  -s CONCURRENT_REQUESTS=2 \
+  -s USER_AGENT="$UA" \
+  -s LOG_FILE="$ROOT/raw/lemonamiga/$DATE/scrapy.log" \
+  "$@"
+
+echo "Done. Output under raw/lemonamiga/$DATE/"

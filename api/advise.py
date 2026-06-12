@@ -1,0 +1,363 @@
+"""Symptom-to-checks advisor.
+
+Pipeline:
+  1) Hybrid retrieve: FTS5 keyword search + semantic (cosine) search over
+     section embeddings. Top-K from each, deduped + scored.
+  2) Build a compact prompt with the retrieved sections (truncated) and
+     known schematic refdes for the inferred model.
+  3) Call the local LLM with `format=json` and a tight schema.
+  4) Return {summary, checks[], jump_targets[], sources[]}.
+
+The schema is intentionally simple so a 3B model can hit it reliably. The
+70B nemotron will fill it with much higher-quality reasoning, but we want a
+useful response from either.
+"""
+from __future__ import annotations
+import math
+import re
+import sqlite3
+from typing import Optional
+
+from .db import connect
+from .llm import embed, chat_json, unpack_vec
+from .logging_config import get_logger
+
+log = get_logger("api.advise")
+
+
+# Models we know the corpus covers. Each entry is (canonical_code, regex). The
+# regex tolerates both the compact form ("A4000") and the colloquial form
+# ("Amiga 4000") that users actually type. More-specific patterns first so
+# "A4000T" matches before "A4000" etc.
+import re as _re
+KNOWN_MODEL_PATTERNS = [
+    ("A4000T",  _re.compile(r"\bA4000T\b|\bAmiga\s*4000\s*T\b",  _re.IGNORECASE)),
+    ("A4000CR", _re.compile(r"\bA4000CR\b|\bAmiga\s*4000\s*CR\b",_re.IGNORECASE)),
+    ("A4000",   _re.compile(r"\bA4000\b|\bAmiga\s*4000\b",       _re.IGNORECASE)),
+    ("A3000T",  _re.compile(r"\bA3000T\b|\bAmiga\s*3000\s*T\b",  _re.IGNORECASE)),
+    ("A3000",   _re.compile(r"\bA3000\b|\bAmiga\s*3000\b",       _re.IGNORECASE)),
+    ("A2000",   _re.compile(r"\bA2000\b|\bAmiga\s*2000\b",       _re.IGNORECASE)),
+    ("A1200",   _re.compile(r"\bA1200\b|\bAmiga\s*1200\b",       _re.IGNORECASE)),
+    ("A1000",   _re.compile(r"\bA1000\b|\bAmiga\s*1000\b",       _re.IGNORECASE)),
+    ("A600",    _re.compile(r"\bA600\b|\bAmiga\s*600\b",         _re.IGNORECASE)),
+    ("A500+",   _re.compile(r"\bA500\+|\bAmiga\s*500\s*\+",      _re.IGNORECASE)),
+    ("A500",    _re.compile(r"\bA500\b|\bAmiga\s*500\b",         _re.IGNORECASE)),
+    ("CD32",    _re.compile(r"\bCD32\b",                          _re.IGNORECASE)),
+]
+KNOWN_MODELS = [m for m, _ in KNOWN_MODEL_PATTERNS]
+
+
+def infer_model(q: str) -> Optional[str]:
+    """Find the first KNOWN_MODELS code present in the query.
+
+    Handles both compact ("A1200") and colloquial ("Amiga 1200") forms.
+    """
+    for code, pat in KNOWN_MODEL_PATTERNS:
+        if pat.search(q):
+            return code
+    return None
+
+
+# ---- retrieval -------------------------------------------------------------
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    s = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    if na == 0 or nb == 0:
+        return 0.0
+    return s / (na * nb)
+
+
+def hybrid_retrieve(
+    conn: sqlite3.Connection,
+    q: str,
+    model: Optional[str] = None,
+    k: int = 8,
+) -> list[dict]:
+    """Return up to k unique sections with combined keyword+semantic score."""
+    # --- semantic
+    try:
+        qvec = embed(q[:6000])
+    except Exception:
+        qvec = None
+
+    sem_hits: dict[int, float] = {}
+    if qvec is not None:
+        for r in conn.execute(
+            "SELECT section_id, vec FROM section_embeddings"
+        ):
+            v = unpack_vec(r["vec"])
+            sem_hits[r["section_id"]] = _cosine(qvec, v)
+
+    # --- keyword (FTS5)
+    # The user's query may include phrases like `"yellow screen"` already;
+    # we don't try to be clever about FTS5 syntax, just escape ".
+    safe = q.replace('"', " ")
+    kw_hits: dict[int, float] = {}
+    try:
+        for r in conn.execute(
+            """
+            SELECT sections_fts.rowid AS rowid, rank
+            FROM sections_fts WHERE sections_fts MATCH ?
+            ORDER BY rank LIMIT 30
+            """,
+            (safe,),
+        ):
+            # SQLite FTS5 returns negative ranks (lower = better). Normalize to
+            # 0..1 where 1 = best. The exact scale doesn't matter — just
+            # something monotonic to blend with cosine.
+            kw_hits[r["rowid"]] = max(0.0, min(1.0, 1.0 / (1.0 + (-r["rank"]) * 0.05)))
+    except sqlite3.OperationalError:
+        # FTS5 syntax error on the query — skip keyword hits gracefully.
+        pass
+
+    # --- merge
+    all_ids = set(sem_hits) | set(kw_hits)
+    scored = []
+    for sid in all_ids:
+        s = 0.6 * sem_hits.get(sid, 0.0) + 0.4 * kw_hits.get(sid, 0.0)
+        scored.append((sid, s, sem_hits.get(sid, 0.0), kw_hits.get(sid, 0.0)))
+    scored.sort(key=lambda t: -t[1])
+
+    # If a model was inferred, prefer sections that mention it (boost +0.1).
+    if model:
+        boosted = []
+        for sid, sc, ss, ks in scored:
+            mhit = conn.execute(
+                "SELECT 1 FROM section_models WHERE section_id = ? AND model = ? LIMIT 1",
+                (sid, model),
+            ).fetchone()
+            boosted.append((sid, sc + (0.10 if mhit else 0.0), ss, ks))
+        boosted.sort(key=lambda t: -t[1])
+        scored = boosted
+
+    top_ids = [sid for sid, *_ in scored[:k]]
+    if not top_ids:
+        return []
+
+    rows = conn.execute(
+        f"SELECT * FROM sections WHERE id IN ({','.join('?' * len(top_ids))})",
+        top_ids,
+    ).fetchall()
+    rows_by_id = {r["id"]: r for r in rows}
+
+    out = []
+    for sid, sc, ss, ks in scored[:k]:
+        r = rows_by_id.get(sid)
+        if not r:
+            continue
+        # gather refdes for the section (top 8 by count)
+        refdes = [x["refdes"] for x in conn.execute(
+            "SELECT refdes FROM section_refdes WHERE section_id = ? "
+            "ORDER BY cnt DESC LIMIT 8", (sid,))]
+        chips = [x["chip"] for x in conn.execute(
+            "SELECT chip FROM section_chips WHERE section_id = ? "
+            "ORDER BY cnt DESC LIMIT 5", (sid,))]
+        models = [x["model"] for x in conn.execute(
+            "SELECT model FROM section_models WHERE section_id = ?", (sid,))]
+        out.append({
+            "id":         sid,
+            "title":      r["title"],
+            "heading":    r["heading"],
+            "text":       r["text"],
+            "source_url": r["source_url"],
+            "char_count": r["char_count"],
+            "score":      sc,
+            "sem":        ss,
+            "kw":         ks,
+            "refdes":     refdes,
+            "chips":      chips,
+            "models":     models,
+        })
+    return out
+
+
+# ---- prompting -------------------------------------------------------------
+
+SYSTEM_PROMPT = """You are an Amiga hardware-repair assistant.
+
+You will be given:
+- a user's symptom in plain English
+- excerpts from a corpus of community repair guides (Hertell etc.)
+- a per-model schematic refdes ground-truth list (chips, resistors, caps, etc.)
+
+Produce a focused diagnostic plan that ONLY references components actually
+present in the supplied ground truth (do not invent refdes). For each
+suggested check, name the refdes and what to measure or replace.
+
+Reply STRICTLY as a single JSON object with this shape:
+
+{
+  "model":   "A4000" | "A2000" | ... | null,
+  "summary": "<one short paragraph naming the likely cause>",
+  "checks": [
+    {
+      "step":      "<imperative instruction>",
+      "refdes":    "U175"   | null,
+      "chip":      "Paula"  | null,
+      "why":       "<short reason this is suspect>",
+      "schematic": "A4000_Rb.pdf" | null,
+      "section_id": <integer or null pointing at a corpus section_id that supports this>
+    }
+  ],
+  "jump_targets": [
+    {"kind": "refdes",   "value": "U175", "model": "A4000"},
+    {"kind": "pdf",      "value": "A4000_Rb.pdf"},
+    {"kind": "section",  "value": <section_id>}
+  ]
+}
+
+If you are not sure, say so in the summary and give the BEST checks you can
+based on the supplied context. Never fabricate refdes that aren't in the
+ground truth.
+
+JSON output, no prose, no markdown fences."""
+
+
+def _build_user_prompt(
+    query: str,
+    model: Optional[str],
+    sections: list[dict],
+    valid_refdes: list[str],
+    valid_pdfs: list[str],
+) -> str:
+    lines = [f"Symptom: {query}"]
+    if model:
+        lines.append(f"Inferred model: {model}")
+
+    if valid_refdes:
+        sample = valid_refdes[:120]
+        lines.append(f"Ground-truth refdes for {model or '(no model inferred)'}: {', '.join(sample)}")
+    if valid_pdfs:
+        lines.append(f"Available schematic PDFs: {', '.join(valid_pdfs)}")
+
+    lines.append("")
+    lines.append("Corpus excerpts (each is one section from a repair guide):")
+    for i, s in enumerate(sections, 1):
+        excerpt = re.sub(r"\s+", " ", s["text"])[:600]
+        lines.append(
+            f"\n[{i}] section_id={s['id']} title={s['title']!r} heading={s['heading']!r}\n"
+            f"    refdes={s['refdes']}  chips={s['chips']}  models={s['models']}\n"
+            f"    excerpt: {excerpt}"
+        )
+    return "\n".join(lines)
+
+
+# ---- top-level advise() ----------------------------------------------------
+
+def advise(
+    query: str,
+    conn: Optional[sqlite3.Connection] = None,
+    model_override: Optional[str] = None,
+    k_retrieve: int = 6,
+    chat_model: Optional[str] = None,
+) -> dict:
+    own_conn = False
+    if conn is None:
+        conn = connect()
+        own_conn = True
+    try:
+        model = (model_override or infer_model(query) or "").upper() or None
+        log.info("advise query=%r inferred_model=%s chat_model=%s",
+                 query[:120], model, chat_model)
+        sections = hybrid_retrieve(conn, query, model=model, k=k_retrieve)
+        log.info("retrieved %d sections; top=%s",
+                 len(sections),
+                 [(s['id'], round(s['score'], 3), s['heading'][:25]) for s in sections[:3]])
+
+        # Ground truth for this model. We always populate `valid_refdes` —
+        # if a model was inferred, scope to that model's schematic; otherwise
+        # use the union across all schematics so the validator still catches
+        # truly hallucinated refdes even when we can't pin the model.
+        if model:
+            valid_refdes = [r["refdes"] for r in conn.execute(
+                "SELECT DISTINCT refdes FROM schematic_refdes WHERE model = ? "
+                "ORDER BY refdes", (model,))]
+            valid_pdfs = [r["pdf_file"] for r in conn.execute(
+                "SELECT DISTINCT pdf_file FROM schematic_refdes WHERE model = ?",
+                (model,))]
+        else:
+            valid_refdes = [r["refdes"] for r in conn.execute(
+                "SELECT DISTINCT refdes FROM schematic_refdes ORDER BY refdes")]
+            valid_pdfs = [r["pdf_file"] for r in conn.execute(
+                "SELECT DISTINCT pdf_file FROM schematic_refdes")]
+
+        user_prompt = _build_user_prompt(query, model, sections, valid_refdes, valid_pdfs)
+
+        try:
+            resp = chat_json(SYSTEM_PROMPT, user_prompt,
+                             model=chat_model) if chat_model \
+                   else chat_json(SYSTEM_PROMPT, user_prompt)
+        except Exception as e:
+            return {
+                "model": model,
+                "summary": f"LLM error: {e}",
+                "checks": [],
+                "jump_targets": [],
+                "sources": [{
+                    "id": s["id"], "title": s["title"], "heading": s["heading"],
+                    "source_url": s["source_url"], "score": s["score"],
+                } for s in sections],
+                "_error": str(e),
+            }
+
+        # Validate jump targets — drop any refdes the LLM hallucinated.
+        cleaned_targets = []
+        valid_set = set(valid_refdes)
+        for t in (resp.get("jump_targets") or []):
+            if not isinstance(t, dict):
+                continue
+            kind = t.get("kind")
+            val = t.get("value")
+            if kind == "refdes" and valid_set and val not in valid_set:
+                continue
+            cleaned_targets.append(t)
+        resp["jump_targets"] = cleaned_targets
+
+        # Validate refdes on each check. We tolerate the model returning either
+        # a single refdes string or a list — normalize both.
+        for c in (resp.get("checks") or []):
+            if not isinstance(c, dict):
+                continue
+            rd = c.get("refdes")
+            if rd is None or rd == "":
+                continue
+            if isinstance(rd, list):
+                kept = [r for r in rd if isinstance(r, str) and (not valid_set or r in valid_set)]
+                dropped = [r for r in rd if r not in kept]
+                if kept:
+                    c["refdes"] = kept[0] if len(kept) == 1 else kept
+                else:
+                    c.pop("refdes", None)
+                if dropped:
+                    c["refdes_unvalidated"] = dropped
+            elif isinstance(rd, str):
+                if valid_set and rd not in valid_set:
+                    c["refdes_unvalidated"] = c.pop("refdes")
+
+        # Log validation outcome.
+        unval = []
+        for c in (resp.get("checks") or []):
+            u = c.get("refdes_unvalidated")
+            if u:
+                unval.append(u)
+        if unval:
+            log.warning("dropped unvalidated refdes for model=%s: %s", model, unval)
+        log.info("advise done model=%s checks=%d jump_targets=%d sources=%d",
+                 model, len(resp.get("checks") or []),
+                 len(resp.get("jump_targets") or []),
+                 len(resp.get("sources") or []))
+
+        resp["sources"] = [{
+            "id":         s["id"],
+            "title":      s["title"],
+            "heading":    s["heading"],
+            "source_url": s["source_url"],
+            "score":      round(s["score"], 4),
+        } for s in sections]
+        resp.setdefault("model", model)
+        return resp
+    finally:
+        if own_conn:
+            conn.close()

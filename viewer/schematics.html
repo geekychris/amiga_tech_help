@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Amiga Knowledge — Schematics</title>
+<style>
+  :root { color-scheme: dark; }
+  body {
+    margin: 0; font: 14px/1.45 system-ui, -apple-system, sans-serif;
+    background: #111; color: #ddd;
+  }
+  header { padding: 12px 20px; border-bottom: 1px solid #333; display:flex; gap:16px; align-items:baseline; }
+  header h1 { font-size: 16px; margin: 0; }
+  header .sub { color: #888; font-size: 13px; }
+  nav { padding: 12px 20px; border-bottom: 1px solid #333; }
+  nav a { color: #6cf; margin-right: 16px; text-decoration: none; font-size: 13px; }
+  main { padding: 20px; }
+  table { border-collapse: collapse; width: 100%; max-width: 800px; }
+  th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid #222; }
+  th { color: #888; font-weight: 500; font-size: 12px; text-transform: uppercase; }
+  td a { color: #6cf; text-decoration: none; }
+  td a:hover { text-decoration: underline; }
+  .group-header td { color:#888; font-size:12px; padding-top:16px; text-transform:uppercase; letter-spacing:0.05em; border-bottom-color:#333; }
+  small { color: #666; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Schematics</h1>
+  <span class="sub">PDFs mirrored from AmigaWiki · 2026-06-11</span>
+</header>
+<nav>
+  <a href="./index.html">← Boards</a>
+  <a href="./schematics.html">Schematics</a>
+</nav>
+<main>
+<p style="max-width:60ch;color:#aaa;">
+Original Commodore service-manual schematics. The PDFs are static; they cannot be programmatically
+queried yet. Stage 2 (planned) will extract refdes + signal nets so we can deep-link from board
+clicks to the right page.
+</p>
+
+<table>
+  <thead><tr><th>Model</th><th>Schematic</th><th>Pages</th></tr></thead>
+  <tbody>
+    <tr class="group-header"><td colspan="3">A500 / A600 / A1200</td></tr>
+    <tr><td>A500 Rev 6</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/A500_R6.pdf">A500_R6.pdf</a></td><td><small>—</small></td></tr>
+    <tr><td>A600 Rev 1.5</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/A600_R1.5.pdf">A600_R1.5.pdf</a></td><td><small>—</small></td></tr>
+    <tr><td>A600 Rev 2</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/A600_R2.pdf">A600_R2.pdf</a></td><td><small>—</small></td></tr>
+    <tr><td>A1200 Rev 1</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/A1200_R1.pdf">A1200_R1.pdf</a></td><td><small>—</small></td></tr>
+    <tr><td>A1200 Rev 2</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/A1200_R2.pdf">A1200_R2.pdf</a></td><td><small>—</small></td></tr>
+
+    <tr class="group-header"><td colspan="3">A2000</td></tr>
+    <tr><td>A2000 Rev 6</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/A2000_R6.pdf">A2000_R6.pdf</a></td><td><small>—</small></td></tr>
+
+    <tr class="group-header"><td colspan="3">A3000</td></tr>
+    <tr><td>A3000</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/A3000.pdf">A3000.pdf</a></td><td><small>—</small></td></tr>
+    <tr><td>A3000T</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/A3000T.pdf">A3000T.pdf</a></td><td><small>—</small></td></tr>
+
+    <tr class="group-header"><td colspan="3">A4000 / A4000T</td></tr>
+    <tr><td>A4000 Rev B</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/A4000_Rb.pdf">A4000_Rb.pdf</a></td><td><small>—</small></td></tr>
+    <tr><td>A4000CR Rev D</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/A4000CR_Rd.pdf">A4000CR_Rd.pdf</a></td><td><small>—</small></td></tr>
+    <tr><td>A4000T Rev 4</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/A4000T_R4.pdf">A4000T_R4.pdf</a></td><td><small>—</small></td></tr>
+    <tr><td>A4000T Modules</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/A4000T_Modules.pdf">A4000T_Modules.pdf</a></td><td><small>—</small></td></tr>
+
+    <tr class="group-header"><td colspan="3">CD32</td></tr>
+    <tr><td>CD32 Rev 3</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/CD32_R3.pdf">CD32_R3.pdf</a></td><td><small>—</small></td></tr>
+    <tr><td>CD32 Rev 4</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/CD32_R4.pdf">CD32_R4.pdf</a></td><td><small>—</small></td></tr>
+    <tr><td>CD32 Debug Board Rev 2</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/CD32_Debug_Board_R2.pdf">CD32_Debug_Board_R2.pdf</a></td><td><small>—</small></td></tr>
+
+    <tr class="group-header"><td colspan="3">CPU boards &amp; expansions</td></tr>
+    <tr><td>A2060 (ARCnet)</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/A2060.pdf">A2060.pdf</a></td><td><small>—</small></td></tr>
+    <tr><td>A2065 Rev 2 (Ethernet)</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/A2065_R2.pdf">A2065_R2.pdf</a></td><td><small>—</small></td></tr>
+    <tr><td>A2320 Rev 2 (Display Enhancer)</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/A2320_R2.pdf">A2320_R2.pdf</a></td><td><small>—</small></td></tr>
+    <tr><td>A2410 Rev 6 (TIGA)</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/A2410_R6.pdf">A2410_R6.pdf</a></td><td><small>—</small></td></tr>
+    <tr><td>A2620 (68020)</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/A2620.pdf">A2620.pdf</a></td><td><small>—</small></td></tr>
+    <tr><td>A2630 Rev 9 (68030)</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/A2630_R9.pdf">A2630_R9.pdf</a></td><td><small>—</small></td></tr>
+    <tr><td>A3630 (68030)</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/A3630.pdf">A3630.pdf</a></td><td><small>—</small></td></tr>
+    <tr><td>A3640 Rev 3 (68040)</td><td><a href="../raw/amigawiki/2026-06-11/pdfs/A3640_R3.pdf">A3640_R3.pdf</a></td><td><small>—</small></td></tr>
+  </tbody>
+</table>
+
+<p style="margin-top:24px;color:#666;">
+No A1000 schematic on AmigaWiki at scrape time. Tracked.
+</p>
+</main>
+</body>
+</html>

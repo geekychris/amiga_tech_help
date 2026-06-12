@@ -1,0 +1,20 @@
+# Runtime — required to serve the API + build the indexes.
+fastapi>=0.110
+uvicorn[standard]>=0.27
+pydantic>=2.0
+beautifulsoup4>=4.12
+lxml>=5.0
+pdfplumber>=0.11
+
+# Crawl — only needed when you re-run the spiders.
+scrapy>=2.10
+
+# Test
+pytest>=8.0
+
+# Notes
+# - LLM + embeddings: served by Ollama (https://ollama.com) running as a
+#   separate process. The Python code talks to it via plain HTTP — no SDK
+#   dependency. See README "LLM setup" for the models we use.
+# - KiCad: install KiCad 9+ from https://www.kicad.org/. Its `kicad-cli`
+#   binary is required to (re)render schematic and PCB SVGs.
