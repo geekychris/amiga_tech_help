@@ -8,12 +8,13 @@
 # friendly to bind-mounted host volumes.
 #
 # Env knobs:
-#   SKIP_CORPUS=1   skip mirror_hertell + mirror_amigawiki + extract.run_hertell
-#                   (just gives you the PCB explorer, no Wordpress knowledge base)
-#   SKIP_EMBED=1    skip the embedding step (still works without it; advise
-#                   degrades to FTS-only)
-#   OLLAMA_URL      where to find the Ollama daemon (default http://spark.local:11434)
-#   EMBED_MODEL     embed model name (default nomic-embed-text)
+#   SKIP_SCHEMATICS=1  skip the AmigaWiki PDF schematic mirror (~20 PDFs, ~30 MB)
+#   SKIP_CORPUS=1      skip the long wordpress mirror + extract.run_hertell
+#                      (just gives you PCB + schematics, no Wordpress knowledge base)
+#   SKIP_EMBED=1       skip the embedding step (still works without it; advise
+#                      degrades to FTS-only)
+#   OLLAMA_URL         where to find the Ollama daemon (default http://spark.local:11434)
+#   EMBED_MODEL        embed model name (default nomic-embed-text)
 set -euo pipefail
 
 cd /app
@@ -60,20 +61,23 @@ else
 fi
 
 # --------------------------------------------------------------------------
-step "Schematic PDFs + Wordpress corpus"
-if [[ "${SKIP_CORPUS:-0}" == "1" ]]; then
-    echo "SKIP_CORPUS=1 — not crawling the wordpress / amigawiki corpora"
+step "AmigaWiki schematic PDFs (~30 MB)"
+if [[ "${SKIP_SCHEMATICS:-0}" == "1" ]]; then
+    echo "SKIP_SCHEMATICS=1 — skipping. The PDF-jump viewer will have no targets."
+elif done_if_empty raw/amigawiki; then
+    echo "raw/amigawiki already populated"
 else
-    if done_if_empty raw/amigawiki; then
-        echo "raw/amigawiki already populated"
-    else
-        bash crawl/mirror_amigawiki_schematics.sh
-    fi
+    bash crawl/mirror_amigawiki_schematics.sh
+fi
+
+# --------------------------------------------------------------------------
+step "Hertell wordpress corpus (the long one, ~2.5 GB at 0.5 s/req)"
+if [[ "${SKIP_CORPUS:-0}" == "1" ]]; then
+    echo "SKIP_CORPUS=1 — skipping. /api/advise will fall back to PDF + KiCad data only."
+else
     if done_if_empty raw/hertell; then
         echo "raw/hertell already populated"
     else
-        # The wordpress mirror is the long one (~2.5 GB at 0.5 s/req). Worth
-        # a one-time wait but skippable for "just the PCB explorer" deploys.
         bash crawl/mirror_hertell.sh
     fi
     python3 -m extract.run_hertell || echo "(run_hertell skipped — no fresh mirror)"

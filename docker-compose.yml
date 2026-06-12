@@ -50,10 +50,10 @@ services:
       EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
       LOG_LEVEL:   ${LOG_LEVEL:-INFO}
       KICAD_CLI:   /usr/bin/kicad-cli
-      # If set, the install script skips the heavy corpus mirror. Useful
-      # for "just give me the PCB explorer, don't crawl the wordpress" runs.
-      SKIP_CORPUS: ${SKIP_CORPUS:-0}
-      SKIP_EMBED:  ${SKIP_EMBED:-0}
+      # Skip flags for install.sh. See scripts/install.sh for the full list.
+      SKIP_SCHEMATICS: ${SKIP_SCHEMATICS:-0}
+      SKIP_CORPUS:     ${SKIP_CORPUS:-0}
+      SKIP_EMBED:      ${SKIP_EMBED:-0}
     volumes:
       - ${DATA_DIR:-/srv/amiga}/raw:/app/raw
       - ${DATA_DIR:-/srv/amiga}/processed:/app/processed
