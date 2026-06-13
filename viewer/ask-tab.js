@@ -61,9 +61,39 @@ window.AmigaAsk = (function () {
       <label>Model:
         <select id="ask-chat-model"></select>
       </label>
+      <span class="ask-model-status" id="ask-model-status" title="server-side default + reachability"></span>
     `;
     root.appendChild(controls);
     const sel = controls.querySelector('#ask-chat-model');
+    const statusEl = controls.querySelector('#ask-model-status');
+
+    // Ask the server which models are actually pulled. Disable the rest
+    // and re-label them as "(not pulled)" so picking one never yields a
+    // bare 404 the user has to interpret.
+    let availableModels = new Set();   // populated below; until then, allow all
+    let serverDefault = '';
+    fetch('/api/llm/health').then(r => r.json()).then(h => {
+      availableModels = new Set((h.models || []).map(m => m.toLowerCase()));
+      serverDefault = (h.chat_model || '').toLowerCase();
+      // Refresh every option's enabled/disabled state.
+      for (const o of sel.options) {
+        const id = (o.value || serverDefault).toLowerCase();
+        const present = !id || availableModels.has(id);
+        o.disabled = !present;
+        if (!present) {
+          if (!o.textContent.endsWith(' (not pulled)'))
+            o.textContent = o.textContent + ' (not pulled)';
+        }
+      }
+      const reachable = h.reachable ? '✓' : '✗';
+      const url = (h.ollama_url || '').replace(/^https?:\/\//, '');
+      statusEl.textContent = `${reachable} ${url} · default ${h.chat_model || '?'}`;
+      statusEl.style.color = h.reachable ? '#6f9' : '#fa8';
+    }).catch(_ => {
+      statusEl.textContent = '? llm/health unreachable';
+      statusEl.style.color = '#fa8';
+    });
+
     for (const m of KNOWN_MODELS) {
       const o = document.createElement('option');
       o.value = m.id; o.textContent = m.label;

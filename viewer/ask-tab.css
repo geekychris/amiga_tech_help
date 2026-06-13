@@ -228,6 +228,13 @@ button.ask-pdf:hover { background:#443; }
   background:#222; color:#ddd; border:1px solid #333; border-radius:4px;
   padding:3px 6px; font-size:12px; margin-left:6px;
 }
+.ask-controls select option:disabled {
+  color:#888; font-style:italic;
+}
+.ask-model-status {
+  font-size:11px; font-family:ui-monospace,Menlo,monospace;
+  margin-left:10px; color:#888;
+}
 .ask-switchcard {
   margin-top:10px; padding:10px; background:#102030; border:1px solid #234;
   border-radius:6px; text-align:center;

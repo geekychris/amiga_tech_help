@@ -78,6 +78,17 @@ def chat_json(
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             data = json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        # Ollama 404 means the model isn't pulled on that host.
+        if e.code == 404:
+            log.warning("chat_json 404: model %r not pulled on %s", model, OLLAMA_URL)
+            raise RuntimeError(
+                f"Model {model!r} isn't pulled on {OLLAMA_URL}. "
+                f"Either wait for the pull to finish, pick a different "
+                f"model from the dropdown, or run: ollama pull {model}"
+            ) from e
+        log.error("chat_json HTTPError %s: %s (url=%s model=%s)", e.code, e, OLLAMA_URL, model)
+        raise
     except urllib.error.URLError as e:
         log.error("chat_json failed: %s (url=%s model=%s)", e, OLLAMA_URL, model)
         raise
