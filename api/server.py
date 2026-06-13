@@ -19,14 +19,16 @@ from typing import Optional
 
 import time
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response, Form, Depends, Cookie
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, JSONResponse, FileResponse
 from pydantic import BaseModel
+import time as _time
 
 from .db import connect, DB_PATH
 from .advise import advise
 from . import annotations as anno
+from . import auth as auth_mod
 from .logging_config import get_logger
 
 log = get_logger("api.server")
@@ -35,14 +37,260 @@ ROOT = Path(__file__).resolve().parent.parent
 
 app = FastAPI(title="amiga-knowledge", version="0.1")
 
-# Make sure the annotations table exists. The corpus tables get DROPped +
-# rebuilt on every `python -m api.db` run, but annotations are
-# user-generated and must survive. annotations.ensure_schema() uses
-# CREATE TABLE IF NOT EXISTS so it's a no-op after the first run.
+# Make sure user-data tables exist and there's at least one admin. The
+# corpus tables get DROPped + rebuilt on every `python -m api.db` run,
+# but these are user-generated and must survive. All schemas use
+# CREATE TABLE IF NOT EXISTS so they're no-ops after first run.
 try:
     anno.ensure_schema()
 except Exception as e:
     log.warning("annotations.ensure_schema() failed: %s — table will be created lazily", e)
+try:
+    auth_mod.ensure_schema()
+    auth_mod.bootstrap_admin()
+except Exception as e:
+    log.warning("auth bootstrap failed: %s", e)
+
+
+# ---- auth helpers + middleware ------------------------------------------
+# Paths that are reachable without a session cookie. Everything else
+# requires the user to be logged in.
+PUBLIC_PATH_PREFIXES = (
+    "/api/auth/",
+    "/viewer/login.html",
+    "/viewer/about.html",
+    "/viewer/boingtrace.png",
+    "/viewer/ask-tab.css",   # so login.html's shared styling renders
+    "/docs", "/openapi.json", "/redoc",
+)
+
+
+def _get_current_user(request: Request) -> Optional[dict]:
+    cookie = request.cookies.get(auth_mod.COOKIE_NAME)
+    uid = auth_mod.parse_cookie(cookie)
+    if uid is None:
+        return None
+    return auth_mod.get_user(uid)
+
+
+def require_user(request: Request) -> dict:
+    u = _get_current_user(request)
+    if u is None or not u.get("is_active"):
+        raise HTTPException(401, "login required")
+    return u
+
+
+def require_admin(request: Request) -> dict:
+    u = require_user(request)
+    if not u.get("is_admin"):
+        raise HTTPException(403, "admin required")
+    return u
+
+
+def _path_is_public(path: str) -> bool:
+    return any(path.startswith(p) for p in PUBLIC_PATH_PREFIXES)
+
+
+@app.middleware("http")
+async def auth_and_audit_middleware(request: Request, call_next):
+    """Single middleware that both gatekeeps unauthenticated requests AND
+    records every request to the audit_log table (with user identity if
+    known)."""
+    t0 = _time.perf_counter()
+    path = request.url.path
+
+    # The static request-logger middleware below is the original; keep
+    # it skipping noisy assets. For everything else, gatekeep.
+    public = _path_is_public(path) or path == "/" or path.endswith(
+        (".css", ".js", ".png", ".jpg", ".svg", ".ico", ".woff2", ".mjs", ".map", ".pdf")
+    )
+
+    current = _get_current_user(request)
+
+    # Gatekeep: HTML / API requests require auth unless the path is public.
+    if not public and current is None:
+        # API → 401 JSON. HTML → 302 to login.
+        if path.startswith("/api/"):
+            return JSONResponse({"detail": "login required"}, status_code=401)
+        return RedirectResponse(url=f"/viewer/login.html?next={path}", status_code=302)
+
+    # If admin-only path, enforce.
+    if path.startswith("/viewer/admin") or path.startswith("/api/admin/"):
+        if current is None or not current.get("is_admin"):
+            if path.startswith("/api/"):
+                return JSONResponse({"detail": "admin required"}, status_code=403)
+            return RedirectResponse(url="/viewer/login.html", status_code=302)
+
+    response = await call_next(request)
+
+    dt_ms = int((_time.perf_counter() - t0) * 1000)
+
+    # Audit only API + viewer page hits — skip purely static assets to keep
+    # the table readable.
+    audit_worthy = path.startswith("/api/") or (
+        path.startswith("/viewer/") and path.endswith((".html", "/"))
+    ) or path == "/"
+    if audit_worthy and not path.startswith(("/api/llm/health", "/api/stats")):
+        try:
+            auth_mod.write_audit(
+                user_id  = current["id"] if current else None,
+                username = current["username"] if current else None,
+                ip       = request.client.host if request.client else None,
+                method   = request.method,
+                path     = path,
+                status   = response.status_code,
+                ms       = dt_ms,
+                query    = request.url.query[:500] if request.url.query else None,
+            )
+        except Exception as e:
+            log.warning("audit write failed: %s", e)
+    # Refresh last_seen lazily.
+    if current:
+        try: auth_mod.touch_last_seen(current["id"])
+        except Exception: pass
+    return response
+
+
+# ---- auth endpoints ------------------------------------------------------
+
+@app.post("/api/auth/login")
+def auth_login(response: Response, username: str = Form(...), password: str = Form(...)):
+    user = auth_mod.get_user_by_username(username)
+    if not user or not auth_mod.verify_password(password, user["password_hash"]):
+        raise HTTPException(401, "invalid username or password")
+    if not user.get("is_active"):
+        raise HTTPException(403, "account disabled")
+    exp = int(_time.time()) + auth_mod.COOKIE_MAX_AGE
+    cookie = auth_mod.make_cookie(user["id"], exp)
+    response.set_cookie(auth_mod.COOKIE_NAME, cookie,
+                        max_age=auth_mod.COOKIE_MAX_AGE,
+                        httponly=True, samesite="lax")
+    return {
+        "ok": True,
+        "user": {
+            "id": user["id"], "username": user["username"],
+            "display_name": user["display_name"], "is_admin": user["is_admin"],
+            "must_change_password": user["must_change_password"],
+        },
+    }
+
+
+@app.post("/api/auth/logout")
+def auth_logout(response: Response):
+    response.delete_cookie(auth_mod.COOKIE_NAME)
+    return {"ok": True}
+
+
+@app.get("/api/auth/whoami")
+def auth_whoami(request: Request):
+    u = _get_current_user(request)
+    if not u:
+        return {"authenticated": False}
+    return {"authenticated": True, "user": {
+        "id": u["id"], "username": u["username"],
+        "display_name": u["display_name"], "is_admin": u["is_admin"],
+        "must_change_password": u["must_change_password"],
+    }}
+
+
+class ChangePasswordBody(BaseModel):
+    current_password: str
+    new_password:     str
+
+
+@app.post("/api/auth/change-password")
+def auth_change_password(request: Request, body: ChangePasswordBody):
+    u = require_user(request)
+    full = auth_mod.get_user_by_username(u["username"])
+    if not auth_mod.verify_password(body.current_password, full["password_hash"]):
+        raise HTTPException(401, "current password incorrect")
+    auth_mod.set_password(u["id"], body.new_password)
+    return {"ok": True}
+
+
+# ---- admin endpoints -----------------------------------------------------
+
+class CreateUserBody(BaseModel):
+    username:     str
+    password:     str
+    display_name: Optional[str] = ""
+    email:        Optional[str] = ""
+    is_admin:     bool = False
+
+
+class SetFlagBody(BaseModel):
+    enabled: bool
+
+
+@app.get("/api/admin/users")
+def admin_list_users(request: Request):
+    require_admin(request)
+    return {"users": auth_mod.list_users()}
+
+
+@app.post("/api/admin/users")
+def admin_create_user(request: Request, body: CreateUserBody):
+    u = require_admin(request)
+    try:
+        new = auth_mod.create_user(body.username, body.password,
+                                    body.display_name or "", body.email or "",
+                                    is_admin=body.is_admin, created_by=u["id"])
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"user": new}
+
+
+@app.delete("/api/admin/users/{user_id}")
+def admin_disable_user(request: Request, user_id: int):
+    require_admin(request)
+    auth_mod.set_active(user_id, False)
+    return {"ok": True}
+
+
+@app.post("/api/admin/users/{user_id}/reset-password")
+def admin_reset_password(request: Request, user_id: int, new_password: str = Form(...)):
+    require_admin(request)
+    auth_mod.set_password(user_id, new_password)
+    # Force the next login to ask for a fresh one.
+    connect().execute("UPDATE users SET must_change_password = 1 WHERE id = ?", (user_id,))
+    connect().commit()
+    return {"ok": True}
+
+
+@app.post("/api/admin/users/{user_id}/set-admin")
+def admin_set_admin(request: Request, user_id: int, is_admin: bool = Form(...)):
+    require_admin(request)
+    auth_mod.set_admin(user_id, is_admin)
+    return {"ok": True}
+
+
+@app.get("/api/admin/flags")
+def admin_list_flags(request: Request):
+    require_admin(request)
+    return {"flags": auth_mod.list_flags()}
+
+
+@app.get("/api/features")
+def public_feature_flags(request: Request):
+    """Anyone authenticated can read the flag set so the UI can hide
+    disabled features. The actual gatekeeping happens server-side."""
+    require_user(request)
+    flags = {f["name"]: bool(f["enabled"]) for f in auth_mod.list_flags()}
+    return {"flags": flags}
+
+
+@app.patch("/api/admin/flags/{flag_name}")
+def admin_set_flag(request: Request, flag_name: str, body: SetFlagBody):
+    u = require_admin(request)
+    auth_mod.set_flag(flag_name, body.enabled, updated_by=u["id"])
+    return {"ok": True}
+
+
+@app.get("/api/admin/audit")
+def admin_audit(request: Request, limit: int = 200, offset: int = 0,
+                user_id: Optional[int] = None):
+    require_admin(request)
+    return {"events": auth_mod.list_audit(limit=limit, offset=offset, user_id=user_id)}
 
 
 @app.middleware("http")

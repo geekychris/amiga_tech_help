@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BoingTrace — Sign in</title>
+<link rel="icon" type="image/png" href="./boingtrace.png">
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: radial-gradient(ellipse at top, #1a1a26 0%, #0e0e14 100%);
+    color: #ddd;
+    font: 14px/1.55 system-ui, -apple-system, sans-serif;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .card {
+    background: #161618; border: 1px solid #2a2a35;
+    border-radius: 12px;
+    padding: 32px 36px;
+    min-width: 360px; max-width: 480px;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+  }
+  .hero { display: flex; align-items: center; gap: 16px; margin-bottom: 22px; }
+  .hero img { width: 64px; height: 64px; border-radius: 10px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.5); }
+  .hero h1 {
+    margin: 0; font-size: 26px; font-weight: 800;
+    background: linear-gradient(90deg, #f55, #69f);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    letter-spacing: -0.01em;
+  }
+  .hero .tag { color: #998; font-size: 11px;
+    text-transform: uppercase; letter-spacing: 0.06em; margin-top: 2px; }
+  form { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+  label { color: #aaa; font-size: 11px;
+    text-transform: uppercase; letter-spacing: 0.06em; }
+  input[type=text], input[type=password] {
+    background: #1a1a22; color: #ddd; border: 1px solid #2a2a35;
+    border-radius: 5px; padding: 10px 12px;
+    font: 14px ui-monospace, Menlo, monospace;
+  }
+  input:focus { outline: none; border-color: #6cf; }
+  button[type=submit] {
+    margin-top: 6px;
+    background: linear-gradient(180deg, #245, #234);
+    color: #cef; border: 1px solid #346; border-radius: 6px;
+    padding: 10px; font-size: 14px; font-weight: 600;
+    cursor: pointer;
+  }
+  button[type=submit]:hover {
+    background: linear-gradient(180deg, #346, #245);
+  }
+  .err {
+    background: #2a1a1a; color: #faa; border: 1px solid #4a2a2a;
+    padding: 8px 12px; border-radius: 5px; font-size: 13px;
+    margin-bottom: 12px; display: none;
+  }
+  .divider {
+    margin: 18px 0; border-top: 1px solid #2a2a35;
+    text-align: center; position: relative; height: 0;
+  }
+  .divider span {
+    background: #161618; padding: 0 12px; position: relative; top: -10px;
+    color: #666; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em;
+  }
+  .request {
+    background: #14171c; border: 1px solid #233040;
+    padding: 14px 16px; border-radius: 8px; font-size: 13px; color: #aab;
+  }
+  .request b { color: #cdd; }
+  .request a.cta {
+    display: inline-block; margin-top: 10px;
+    background: #234; color: #9df;
+    padding: 8px 14px; border-radius: 5px; text-decoration: none;
+    border: 1px solid #345; font-weight: 600;
+  }
+  .request a.cta:hover { background: #345; }
+  .footer { margin-top: 16px; font-size: 11px; color: #666; text-align: center; }
+</style>
+</head>
+<body>
+
+<div class="card">
+  <div class="hero">
+    <img src="./boingtrace.png" alt="">
+    <div>
+      <h1>BoingTrace</h1>
+      <div class="tag">Browse · Search · Repair · Build · Amiga</div>
+    </div>
+  </div>
+
+  <div class="err" id="err"></div>
+
+  <form id="login-form" autocomplete="on">
+    <label>Username
+      <input type="text" id="username" name="username" autocomplete="username" autofocus required>
+    </label>
+    <label>Password
+      <input type="password" id="password" name="password" autocomplete="current-password" required>
+    </label>
+    <button type="submit">Sign in</button>
+  </form>
+
+  <div class="divider"><span>or</span></div>
+
+  <div class="request">
+    <b>Don't have an account?</b><br>
+    BoingTrace is invite-only right now. To request access, open this prefilled
+    email and tell me roughly who you are and what you'd use it for. I'll create
+    a username with a temporary password and reply.
+    <a class="cta" id="request-link" href="#">📧 Request access</a>
+  </div>
+
+  <div class="footer">
+    BoingTrace · pre-alpha · <a href="./about.html" style="color:#888;">About</a>
+  </div>
+</div>
+
+<script>
+  // ---- mailto link (built client-side so no server template needed) ----
+  const subject = encodeURIComponent('BoingTrace access request');
+  const body = encodeURIComponent(
+`Hi,
+
+I'd like access to BoingTrace.
+
+Who I am:
+  — name:
+  — what I work on:
+  — Amiga(s) I own or restore:
+
+What I'd use it for:
+  —
+
+A username I'd like (optional):
+  —
+
+Thanks!
+`
+  );
+  document.getElementById('request-link').href =
+    `mailto:chris@hitorro.com?subject=${subject}&body=${body}`;
+
+  // ---- login submit ---------------------------------------------------
+  const form = document.getElementById('login-form');
+  const errEl = document.getElementById('err');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    errEl.style.display = 'none';
+    const fd = new FormData(form);
+    try {
+      const r = await fetch('/api/auth/login', { method: 'POST', body: fd });
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        throw new Error(j.detail || `HTTP ${r.status}`);
+      }
+      const data = await r.json();
+      // If the user must change password, route through a forced change.
+      if (data.user?.must_change_password) {
+        // Inline forced-change: same card.
+        showForceChange(fd.get('password'));
+        return;
+      }
+      const next = new URL(location.href).searchParams.get('next') || '/viewer/';
+      location.href = next;
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.style.display = 'block';
+    }
+  });
+
+  function showForceChange(oldPw) {
+    form.innerHTML = `
+      <p style="color:#fc6;font-size:12px;background:#322;padding:8px 12px;
+                border-radius:5px;border:1px solid #443;">
+        ⚠ This account is using a temporary password. Choose a new one to continue.
+      </p>
+      <label>New password (min 6 chars)
+        <input type="password" id="new-pw" autocomplete="new-password" required minlength="6">
+      </label>
+      <label>Confirm new password
+        <input type="password" id="new-pw2" autocomplete="new-password" required minlength="6">
+      </label>
+      <button type="submit">Change password &amp; sign in</button>
+    `;
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const a = document.getElementById('new-pw').value;
+      const b = document.getElementById('new-pw2').value;
+      if (a !== b) { errEl.textContent = "Passwords don't match."; errEl.style.display='block'; return; }
+      try {
+        const r = await fetch('/api/auth/change-password', {
+          method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ current_password: oldPw, new_password: a }),
+        });
+        if (!r.ok) {
+          const j = await r.json().catch(() => ({}));
+          throw new Error(j.detail || `HTTP ${r.status}`);
+        }
+        const next = new URL(location.href).searchParams.get('next') || '/viewer/';
+        location.href = next;
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.style.display = 'block';
+      }
+    };
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BoingTrace — Admin</title>
+<link rel="icon" type="image/png" href="./boingtrace.png">
+<style>
+  :root { color-scheme: dark; }
+  body {
+    margin: 0; font: 14px/1.5 system-ui, -apple-system, sans-serif;
+    background: #111; color: #ddd;
+  }
+  header {
+    padding: 12px 20px; border-bottom: 1px solid #333;
+    display: flex; align-items: center; gap: 12px;
+  }
+  header img { width: 28px; height: 28px; border-radius: 4px; }
+  header h1 { font-size: 16px; margin: 0; }
+  header h1 small { color: #888; font-weight: 400; }
+  nav { padding: 10px 20px; border-bottom: 1px solid #333;
+    display: flex; gap: 18px; }
+  nav a { color: #6cf; text-decoration: none; font-size: 13px; cursor: pointer; }
+  nav a.active { color: #cdd; border-bottom: 2px solid #6cf; padding-bottom: 8px; }
+  main { padding: 22px; max-width: 1100px; }
+  section { display: none; }
+  section.active { display: block; }
+  section > h2 {
+    font-size: 12px; color: #888; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.06em;
+    margin-top: 0; border-bottom: 1px solid #222; padding-bottom: 8px;
+  }
+  table { width: 100%; border-collapse: collapse; margin-bottom: 18px; }
+  th { color: #888; font-weight: 500; font-size: 11px;
+    text-transform: uppercase; letter-spacing: 0.05em;
+    text-align: left; padding: 8px 10px; border-bottom: 1px solid #222; }
+  td { padding: 8px 10px; border-bottom: 1px solid #1a1a1a; font-size: 13px; }
+  tr:hover td { background: #161616; }
+  .pill {
+    display: inline-block; padding: 1px 7px; border-radius: 99px;
+    font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
+  }
+  .pill.green { background:#143; color:#6f9; }
+  .pill.red   { background:#322; color:#fa8; }
+  .pill.amber { background:#332; color:#fc6; }
+  button.act {
+    background: #243; color: #6f9; border: 1px solid #353; border-radius: 4px;
+    padding: 4px 10px; font-size: 12px; cursor: pointer; margin-right: 4px;
+  }
+  button.act.danger { background: #322; color: #fa8; border-color: #443; }
+  button.act.warn { background: #332; color: #fc6; border-color: #443; }
+  .new-user {
+    background: #14171c; border: 1px solid #223; border-radius: 6px;
+    padding: 14px 16px; margin-bottom: 16px;
+  }
+  .new-user h3 { font-size: 12px; color: #888; margin-top: 0; }
+  .new-user form { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+  .new-user input, .new-user button {
+    background: #222; color: #ddd; border: 1px solid #333;
+    border-radius: 4px; padding: 6px 8px; font-size: 12px;
+  }
+  .new-user input[type=text], .new-user input[type=password] { width: 160px; }
+  .new-user button { background: #234; color: #9df; border-color: #345; cursor: pointer; }
+  .new-user label { color: #aaa; font-size: 11px; display: flex; flex-direction: column; gap: 3px; }
+  .flag-row { display: flex; align-items: center; gap: 10px; padding: 6px 0;
+    border-bottom: 1px solid #1a1a1a; font-size: 13px; }
+  .flag-row code { color: #9df; background:#0f1820; padding:1px 6px; border-radius:3px;
+    font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+  .flag-row .desc { color: #888; font-size: 11px; flex: 1; }
+  .toggle {
+    width: 38px; height: 22px; border-radius: 11px; background: #2a2a35;
+    position: relative; cursor: pointer; transition: background 0.15s;
+  }
+  .toggle::after {
+    content: ''; position: absolute; left: 2px; top: 2px;
+    width: 18px; height: 18px; border-radius: 50%; background: #888;
+    transition: all 0.15s;
+  }
+  .toggle.on { background: #143; }
+  .toggle.on::after { left: 18px; background: #6f9; }
+  .audit-q { display: flex; gap: 8px; margin-bottom: 8px; align-items: center; font-size: 12px; }
+  .audit-q input, .audit-q select {
+    background: #222; color: #ddd; border: 1px solid #333; border-radius: 4px;
+    padding: 4px 8px; font-size: 12px;
+  }
+  .err { background:#2a1a1a; color:#faa; border: 1px solid #4a2a2a;
+    padding: 6px 10px; border-radius: 4px; font-size: 12px; margin-top: 10px; display: none; }
+  .ok { color: #9f9; font-size: 12px; margin-left: 10px; }
+</style>
+</head>
+<body>
+
+<header>
+  <a href="./index.html" title="BoingTrace home"><img src="./boingtrace.png" alt=""></a>
+  <h1>BoingTrace · <small>Admin</small></h1>
+</header>
+
+<nav>
+  <a href="#" data-tab="users" class="active">Users</a>
+  <a href="#" data-tab="flags">Features</a>
+  <a href="#" data-tab="audit">Audit log</a>
+  <span style="margin-left:auto;font-size:12px;color:#888;">
+    Logged in as <b id="admin-me" style="color:#cdd;"></b>
+  </span>
+</nav>
+
+<main>
+
+  <!-- Users -->
+  <section id="tab-users" class="active">
+    <h2>Users</h2>
+    <div class="new-user">
+      <h3>Invite a new user</h3>
+      <form id="new-user-form" autocomplete="off">
+        <label>Username
+          <input type="text" id="nu-username" required>
+        </label>
+        <label>Display name
+          <input type="text" id="nu-display">
+        </label>
+        <label>Email
+          <input type="text" id="nu-email">
+        </label>
+        <label>Temp password
+          <input type="text" id="nu-password" required minlength="6">
+        </label>
+        <label style="flex-direction:row; align-items:center;">
+          <input type="checkbox" id="nu-admin"> admin?
+        </label>
+        <button type="submit">Create</button>
+      </form>
+      <div class="err" id="nu-err"></div>
+    </div>
+
+    <table id="users-table">
+      <thead>
+        <tr>
+          <th>Username</th><th>Display name</th><th>Email</th>
+          <th>Admin</th><th>Active</th><th>Created</th><th>Last seen</th><th>Actions</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
+  <!-- Features -->
+  <section id="tab-flags">
+    <h2>Feature flags</h2>
+    <p style="color:#888;font-size:12px;max-width:60ch;">
+      Toggle individual features for everyone (no per-user gating yet).
+      Disabled features hide their tab in the UI <i>and</i> 403 at the API.
+    </p>
+    <div id="flag-list"></div>
+  </section>
+
+  <!-- Audit -->
+  <section id="tab-audit">
+    <h2>Audit log <small style="color:#666;font-weight:400;">most recent first</small></h2>
+    <div class="audit-q">
+      <label>limit
+        <select id="audit-limit">
+          <option>50</option><option selected>200</option><option>500</option><option>1000</option>
+        </select>
+      </label>
+      <label>user
+        <select id="audit-user"><option value="">all</option></select>
+      </label>
+      <button class="act" id="audit-refresh">Refresh</button>
+    </div>
+    <table id="audit-table">
+      <thead>
+        <tr>
+          <th>When</th><th>User</th><th>IP</th><th>Method</th><th>Path</th>
+          <th>Status</th><th>ms</th><th>Query</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
+</main>
+
+<script>
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
+  function tsLabel(epoch) { return epoch ? new Date(epoch*1000).toLocaleString() : ''; }
+
+  // ---- tabs ----
+  document.querySelectorAll('nav a[data-tab]').forEach(a => {
+    a.addEventListener('click', e => {
+      e.preventDefault();
+      document.querySelectorAll('nav a').forEach(x => x.classList.toggle('active', x === a));
+      document.querySelectorAll('section').forEach(s =>
+        s.classList.toggle('active', s.id === 'tab-' + a.dataset.tab)
+      );
+    });
+  });
+
+  // ---- whoami ----
+  fetch('/api/auth/whoami').then(r => r.json()).then(d => {
+    document.getElementById('admin-me').textContent =
+      d.user ? (d.user.display_name || d.user.username) : '(?)';
+  });
+
+  // ---- users ----
+  async function refreshUsers() {
+    const r = await fetch('/api/admin/users');
+    const d = await r.json();
+    const tbody = document.querySelector('#users-table tbody');
+    tbody.innerHTML = d.users.map(u => `
+      <tr data-id="${u.id}">
+        <td><code>${esc(u.username)}</code></td>
+        <td>${esc(u.display_name)}</td>
+        <td>${esc(u.email || '')}</td>
+        <td>${u.is_admin ? '<span class="pill amber">admin</span>' : ''}</td>
+        <td>${u.is_active ? '<span class="pill green">active</span>' : '<span class="pill red">disabled</span>'}</td>
+        <td>${tsLabel(u.created_at)}</td>
+        <td>${u.last_seen ? tsLabel(u.last_seen) : '<span style="color:#666;">never</span>'}</td>
+        <td>
+          <button class="act" data-act="reset" data-id="${u.id}">reset pw</button>
+          <button class="act" data-act="admin" data-id="${u.id}">${u.is_admin?'demote':'promote'}</button>
+          ${u.is_active ? `<button class="act danger" data-act="disable" data-id="${u.id}">disable</button>` : ''}
+        </td>
+      </tr>
+    `).join('');
+    // Populate audit user filter as a side effect.
+    const sel = document.getElementById('audit-user');
+    sel.innerHTML = '<option value="">all</option>' + d.users.map(u =>
+      `<option value="${u.id}">${esc(u.username)}</option>`
+    ).join('');
+  }
+  refreshUsers();
+
+  document.getElementById('new-user-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const err = document.getElementById('nu-err');
+    err.style.display = 'none';
+    const body = {
+      username:     document.getElementById('nu-username').value.trim(),
+      display_name: document.getElementById('nu-display').value.trim(),
+      email:        document.getElementById('nu-email').value.trim(),
+      password:     document.getElementById('nu-password').value,
+      is_admin:     document.getElementById('nu-admin').checked,
+    };
+    try {
+      const r = await fetch('/api/admin/users', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body),
+      });
+      if (!r.ok) { const j = await r.json(); throw new Error(j.detail || `HTTP ${r.status}`); }
+      e.target.reset();
+      await refreshUsers();
+    } catch (e2) {
+      err.textContent = e2.message;
+      err.style.display = 'block';
+    }
+  });
+
+  document.getElementById('users-table').addEventListener('click', async e => {
+    const b = e.target.closest('button[data-act]');
+    if (!b) return;
+    const id = b.dataset.id, act = b.dataset.act;
+    if (act === 'reset') {
+      const npw = prompt('New temporary password (user will be forced to change at next login):');
+      if (!npw || npw.length < 6) return;
+      const fd = new FormData(); fd.append('new_password', npw);
+      await fetch(`/api/admin/users/${id}/reset-password`, { method: 'POST', body: fd });
+      await refreshUsers();
+    } else if (act === 'admin') {
+      const fd = new FormData();
+      fd.append('is_admin', b.textContent === 'promote' ? 'true' : 'false');
+      await fetch(`/api/admin/users/${id}/set-admin`, { method: 'POST', body: fd });
+      await refreshUsers();
+    } else if (act === 'disable') {
+      if (!confirm('Disable this user?')) return;
+      await fetch(`/api/admin/users/${id}`, { method: 'DELETE' });
+      await refreshUsers();
+    }
+  });
+
+  // ---- flags ----
+  async function refreshFlags() {
+    const r = await fetch('/api/admin/flags');
+    const d = await r.json();
+    const host = document.getElementById('flag-list');
+    host.innerHTML = d.flags.map(f => `
+      <div class="flag-row">
+        <div class="toggle ${f.enabled?'on':''}" data-flag="${esc(f.name)}"></div>
+        <code>${esc(f.name)}</code>
+        <span class="desc">${esc(f.description || '')}</span>
+        <span style="color:#666;font-size:10px;">updated ${tsLabel(f.updated_at)}</span>
+      </div>
+    `).join('');
+    host.querySelectorAll('.toggle').forEach(t => {
+      t.addEventListener('click', async () => {
+        const flag = t.dataset.flag;
+        const enabled = !t.classList.contains('on');
+        await fetch(`/api/admin/flags/${encodeURIComponent(flag)}`, {
+          method: 'PATCH', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ enabled })
+        });
+        await refreshFlags();
+      });
+    });
+  }
+  refreshFlags();
+
+  // ---- audit ----
+  async function refreshAudit() {
+    const limit = document.getElementById('audit-limit').value;
+    const uid   = document.getElementById('audit-user').value;
+    const u = new URL('/api/admin/audit', location.origin);
+    u.searchParams.set('limit', limit);
+    if (uid) u.searchParams.set('user_id', uid);
+    const r = await fetch(u);
+    const d = await r.json();
+    const tbody = document.querySelector('#audit-table tbody');
+    tbody.innerHTML = d.events.map(e => `
+      <tr>
+        <td><small>${tsLabel(e.ts)}</small></td>
+        <td>${e.username ? `<code>${esc(e.username)}</code>` : '<span style="color:#666;">anon</span>'}</td>
+        <td><small>${esc(e.ip || '')}</small></td>
+        <td><code>${esc(e.method)}</code></td>
+        <td><small>${esc(e.path)}</small></td>
+        <td><span class="pill ${e.status>=400?'red':'green'}">${e.status}</span></td>
+        <td>${e.ms}</td>
+        <td><small style="color:#888;">${esc(e.query || '')}</small></td>
+      </tr>
+    `).join('');
+  }
+  document.getElementById('audit-refresh').addEventListener('click', refreshAudit);
+  document.getElementById('audit-limit').addEventListener('change', refreshAudit);
+  document.getElementById('audit-user').addEventListener('change', refreshAudit);
+  refreshAudit();
+</script>
+</body>
+</html>

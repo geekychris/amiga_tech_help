@@ -1,0 +1,351 @@
+"""Authentication / sessions / feature flags / audit log.
+
+Design goals (deliberately small):
+  - SQLite tables (users, feature_flags, audit_log) created with
+    CREATE TABLE IF NOT EXISTS, so api.db's drop-and-rebuild doesn't wipe
+    user accounts.
+  - Sessions via signed cookies (HMAC-SHA256(secret, user_id|expires)).
+    No JWT, no session store — the cookie IS the credential.
+  - Secret loaded from BOINGTRACE_SECRET_KEY env var; if absent, generated
+    once and persisted into processed/secret_key so re-creating the
+    container doesn't invalidate every cookie.
+  - bcrypt for password hashing.
+  - bootstrap_admin() runs on first start: if no admin exists, creates
+    user 'admin' with password from BOINGTRACE_ADMIN_PASSWORD env (or
+    a generated one written to logs).
+
+The cookie format:
+    bt_session=<user_id>.<expires_at>.<hmac_b64>
+"""
+from __future__ import annotations
+import base64
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import time
+from pathlib import Path
+from typing import Optional
+
+import bcrypt
+
+from .db import connect, DB_PATH
+from .logging_config import get_logger
+
+log = get_logger("api.auth")
+
+ROOT = Path(__file__).resolve().parent.parent
+SECRET_KEY_FILE = ROOT / "processed" / ".secret_key"
+
+COOKIE_NAME    = "bt_session"
+COOKIE_MAX_AGE = 60 * 60 * 24 * 30   # 30 days
+# Names of feature flags the UI checks. The DB carries any name, but these
+# are the ones the app currently understands.
+KNOWN_FLAGS = [
+    ("feature.ask_ai",     "Ask AI (LLM-powered symptom advisor)"),
+    ("feature.search",     "Unified Search tab"),
+    ("feature.annotations","User notes per (board, refdes)"),
+    ("feature.netscope",   "NetScope raster + parts viewer"),
+    ("feature.kicanvas",   "Interactive KiCanvas board viewer"),
+    ("feature.pdf_jump",   "PDF.js schematic viewer with refdes highlight"),
+    ("feature.eab_corpus", "Allow Ask/Search to surface EAB threads"),
+    ("feature.youtube_corpus", "Allow Ask/Search to surface YouTube transcripts"),
+]
+
+
+# --------------------------------------------------------------------------
+# Secret key + signing
+# --------------------------------------------------------------------------
+
+def _load_secret() -> bytes:
+    raw = os.environ.get("BOINGTRACE_SECRET_KEY")
+    if raw:
+        return raw.encode()
+    if SECRET_KEY_FILE.exists():
+        return SECRET_KEY_FILE.read_bytes()
+    SECRET_KEY_FILE.parent.mkdir(parents=True, exist_ok=True)
+    key = secrets.token_bytes(32)
+    SECRET_KEY_FILE.write_bytes(key)
+    SECRET_KEY_FILE.chmod(0o600)
+    log.warning("auth: generated a new secret key at %s — sessions are persistent across restarts", SECRET_KEY_FILE)
+    return key
+
+
+_SECRET: bytes = b""
+
+
+def secret() -> bytes:
+    global _SECRET
+    if not _SECRET:
+        _SECRET = _load_secret()
+    return _SECRET
+
+
+def _b64(b: bytes) -> str:
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+def make_cookie(user_id: int, expires_at: int) -> str:
+    payload = f"{user_id}.{expires_at}".encode()
+    sig = hmac.new(secret(), payload, hashlib.sha256).digest()
+    return f"{user_id}.{expires_at}.{_b64(sig)}"
+
+
+def parse_cookie(value: Optional[str]) -> Optional[int]:
+    """Verify the signature and return the user_id if valid + unexpired."""
+    if not value:
+        return None
+    try:
+        uid_s, exp_s, sig_b64 = value.split(".", 2)
+        uid = int(uid_s); exp = int(exp_s)
+    except (ValueError, AttributeError):
+        return None
+    if exp < int(time.time()):
+        return None
+    expected = make_cookie(uid, exp)
+    if not hmac.compare_digest(value, expected):
+        return None
+    return uid
+
+
+# --------------------------------------------------------------------------
+# Schema + bootstrap
+# --------------------------------------------------------------------------
+
+def ensure_schema() -> None:
+    conn = connect()
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS users (
+        id                   INTEGER PRIMARY KEY,
+        username             TEXT UNIQUE NOT NULL,
+        display_name         TEXT,
+        email                TEXT,
+        password_hash        TEXT NOT NULL,
+        is_admin             INTEGER DEFAULT 0,
+        must_change_password INTEGER DEFAULT 1,
+        is_active            INTEGER DEFAULT 1,
+        created_at           INTEGER NOT NULL,
+        created_by           INTEGER,
+        last_seen            INTEGER
+    );
+
+    CREATE TABLE IF NOT EXISTS feature_flags (
+        name        TEXT PRIMARY KEY,
+        enabled     INTEGER NOT NULL DEFAULT 1,
+        description TEXT,
+        updated_at  INTEGER NOT NULL,
+        updated_by  INTEGER
+    );
+
+    CREATE TABLE IF NOT EXISTS audit_log (
+        id        INTEGER PRIMARY KEY,
+        ts        INTEGER NOT NULL,
+        user_id   INTEGER,
+        username  TEXT,
+        ip        TEXT,
+        method    TEXT,
+        path      TEXT,
+        status    INTEGER,
+        ms        INTEGER,
+        query     TEXT,
+        extra     TEXT   -- JSON for endpoint-specific detail
+    );
+    CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(ts DESC);
+    CREATE INDEX IF NOT EXISTS idx_audit_user ON audit_log(user_id, ts DESC);
+    """)
+    conn.commit()
+    # Seed the known feature flags as enabled-by-default if absent.
+    now = int(time.time())
+    for name, desc in KNOWN_FLAGS:
+        conn.execute(
+            "INSERT OR IGNORE INTO feature_flags (name, enabled, description, updated_at) "
+            "VALUES (?, 1, ?, ?)", (name, desc, now)
+        )
+    conn.commit()
+
+
+def bootstrap_admin() -> None:
+    """Make sure there's at least one admin. Idempotent."""
+    conn = connect()
+    n = conn.execute("SELECT COUNT(*) FROM users WHERE is_admin = 1 AND is_active = 1").fetchone()[0]
+    if n:
+        return
+    pw = os.environ.get("BOINGTRACE_ADMIN_PASSWORD") or secrets.token_urlsafe(16)
+    hashed = bcrypt.hashpw(pw.encode(), bcrypt.gensalt()).decode()
+    conn.execute(
+        "INSERT INTO users (username, display_name, password_hash, is_admin, must_change_password, "
+        "                   is_active, created_at) "
+        "VALUES (?, ?, ?, 1, 1, 1, ?)",
+        ("admin", "Administrator", hashed, int(time.time()))
+    )
+    conn.commit()
+    log.warning("=" * 60)
+    log.warning("BOOTSTRAP: created admin user 'admin' with password: %s", pw)
+    log.warning("Change it immediately via the Account page after first login.")
+    log.warning("=" * 60)
+
+
+# --------------------------------------------------------------------------
+# User helpers
+# --------------------------------------------------------------------------
+
+def hash_password(pw: str) -> str:
+    return bcrypt.hashpw(pw.encode(), bcrypt.gensalt()).decode()
+
+
+def verify_password(pw: str, hashed: str) -> bool:
+    try:
+        return bcrypt.checkpw(pw.encode(), hashed.encode())
+    except (ValueError, TypeError):
+        return False
+
+
+def get_user(user_id: int) -> Optional[dict]:
+    row = connect().execute(
+        "SELECT id, username, display_name, email, is_admin, must_change_password, "
+        "       is_active, created_at, last_seen "
+        "FROM users WHERE id = ?", (user_id,)
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def get_user_by_username(username: str) -> Optional[dict]:
+    row = connect().execute(
+        "SELECT * FROM users WHERE username = ? AND is_active = 1",
+        (username,)
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def touch_last_seen(user_id: int) -> None:
+    conn = connect()
+    conn.execute("UPDATE users SET last_seen = ? WHERE id = ?",
+                 (int(time.time()), user_id))
+    conn.commit()
+
+
+def list_users() -> list[dict]:
+    return [dict(r) for r in connect().execute(
+        "SELECT id, username, display_name, email, is_admin, must_change_password, "
+        "       is_active, created_at, last_seen "
+        "FROM users ORDER BY created_at"
+    )]
+
+
+def create_user(username: str, password: str, display_name: str = "",
+                email: str = "", is_admin: bool = False,
+                created_by: Optional[int] = None) -> dict:
+    if not username or not password:
+        raise ValueError("username and password required")
+    if len(password) < 6:
+        raise ValueError("password must be at least 6 chars")
+    conn = connect()
+    if conn.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
+        raise ValueError(f"username {username!r} already exists")
+    cur = conn.execute(
+        "INSERT INTO users (username, display_name, email, password_hash, "
+        "                   is_admin, must_change_password, is_active, created_at, created_by) "
+        "VALUES (?,?,?,?,?,1,1,?,?)",
+        (username, display_name or username, email or "",
+         hash_password(password), 1 if is_admin else 0,
+         int(time.time()), created_by)
+    )
+    conn.commit()
+    return get_user(cur.lastrowid)
+
+
+def set_password(user_id: int, new_password: str) -> None:
+    if len(new_password) < 6:
+        raise ValueError("password must be at least 6 chars")
+    conn = connect()
+    conn.execute(
+        "UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?",
+        (hash_password(new_password), user_id)
+    )
+    conn.commit()
+
+
+def set_admin(user_id: int, is_admin: bool) -> None:
+    conn = connect()
+    conn.execute("UPDATE users SET is_admin = ? WHERE id = ?",
+                 (1 if is_admin else 0, user_id))
+    conn.commit()
+
+
+def set_active(user_id: int, is_active: bool) -> None:
+    conn = connect()
+    conn.execute("UPDATE users SET is_active = ? WHERE id = ?",
+                 (1 if is_active else 0, user_id))
+    conn.commit()
+
+
+# --------------------------------------------------------------------------
+# Feature flags
+# --------------------------------------------------------------------------
+
+def list_flags() -> list[dict]:
+    return [dict(r) for r in connect().execute(
+        "SELECT name, enabled, description, updated_at, updated_by "
+        "FROM feature_flags ORDER BY name"
+    )]
+
+
+def flag_enabled(name: str) -> bool:
+    row = connect().execute(
+        "SELECT enabled FROM feature_flags WHERE name = ?", (name,)
+    ).fetchone()
+    return bool(row and row["enabled"])
+
+
+def set_flag(name: str, enabled: bool, updated_by: Optional[int] = None,
+             description: Optional[str] = None) -> None:
+    conn = connect()
+    if conn.execute("SELECT 1 FROM feature_flags WHERE name = ?", (name,)).fetchone():
+        conn.execute(
+            "UPDATE feature_flags SET enabled = ?, updated_at = ?, updated_by = ?"
+            + (", description = ?" if description is not None else "")
+            + " WHERE name = ?",
+            ((1 if enabled else 0, int(time.time()), updated_by, *( [description] if description is not None else [] ), name))
+        )
+    else:
+        conn.execute(
+            "INSERT INTO feature_flags (name, enabled, description, updated_at, updated_by) "
+            "VALUES (?,?,?,?,?)",
+            (name, 1 if enabled else 0, description or "", int(time.time()), updated_by)
+        )
+    conn.commit()
+
+
+# --------------------------------------------------------------------------
+# Audit log
+# --------------------------------------------------------------------------
+
+def write_audit(user_id: Optional[int], username: Optional[str],
+                ip: Optional[str], method: str, path: str,
+                status: int, ms: int, query: Optional[str] = None,
+                extra: Optional[dict] = None) -> None:
+    try:
+        conn = connect()
+        conn.execute(
+            "INSERT INTO audit_log (ts, user_id, username, ip, method, path, "
+            "                       status, ms, query, extra) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (int(time.time()), user_id, username, ip, method, path,
+             status, ms, query, json.dumps(extra) if extra else None)
+        )
+        conn.commit()
+    except Exception as e:
+        log.warning("audit insert failed: %s", e)
+
+
+def list_audit(limit: int = 200, offset: int = 0,
+               user_id: Optional[int] = None) -> list[dict]:
+    where = ""
+    params: list = []
+    if user_id is not None:
+        where = " WHERE user_id = ?"; params.append(user_id)
+    params.extend([limit, offset])
+    return [dict(r) for r in connect().execute(
+        f"SELECT * FROM audit_log{where} ORDER BY id DESC LIMIT ? OFFSET ?", params
+    )]
