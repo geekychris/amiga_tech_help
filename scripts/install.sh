@@ -11,6 +11,7 @@
 #   SKIP_SCHEMATICS=1  skip the AmigaWiki PDF schematic mirror (~20 PDFs, ~30 MB)
 #   SKIP_CORPUS=1      skip the long wordpress mirror + extract.run_hertell
 #                      (just gives you PCB + schematics, no Wordpress knowledge base)
+#   SKIP_EAB=1         skip the EAB Playwright crawl (DEFAULT — opt in deliberately)
 #   SKIP_EMBED=1       skip the embedding step (still works without it; advise
 #                      degrades to FTS-only)
 #   OLLAMA_URL         where to find the Ollama daemon (default http://spark.local:11434)
@@ -81,6 +82,19 @@ else
         bash crawl/mirror_hertell.sh
     fi
     python3 -m extract.run_hertell || echo "(run_hertell skipped — no fresh mirror)"
+fi
+
+# --------------------------------------------------------------------------
+step "EAB hardware subforums (Playwright + Anubis)"
+if [[ "${SKIP_EAB:-1}" == "1" ]]; then
+    echo "SKIP_EAB=1 (default) — skipping. Set SKIP_EAB=0 to crawl, but be polite."
+else
+    if done_if_empty raw/eab; then
+        echo "raw/eab already populated — re-running run_eab to refresh the index"
+    else
+        python3 -m crawl.eab_playwright || echo "(eab_playwright failed — keeping going)"
+    fi
+    python3 -m extract.run_eab || echo "(run_eab skipped — no EAB mirror)"
 fi
 
 # --------------------------------------------------------------------------

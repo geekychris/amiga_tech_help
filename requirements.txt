@@ -8,6 +8,7 @@ pdfplumber>=0.11
 
 # Crawl — only needed when you re-run the spiders.
 scrapy>=2.10
+playwright>=1.40    # needed for crawl/eab_playwright.py (Anubis JS challenge)
 
 # Test
 pytest>=8.0

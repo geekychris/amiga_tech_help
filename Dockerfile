@@ -48,6 +48,12 @@ WORKDIR /app
 COPY requirements.txt /app/requirements.txt
 RUN pip3 install --no-cache-dir -r requirements.txt
 
+# Playwright's chromium binary + its system deps. Only the EAB crawler
+# uses this; everything else still works if the binary is missing. We
+# split the deps install into a single layer so apt-get's footprint
+# lives in this one place.
+RUN python3 -m playwright install --with-deps chromium
+
 # ---- application code -----------------------------------------------------
 # Everything else; .dockerignore keeps large/host-mounted dirs out.
 COPY . /app/

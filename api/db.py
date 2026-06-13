@@ -224,7 +224,10 @@ def _base_url_for(source: str) -> str:
 if __name__ == "__main__":
     import sys
     counts = build(
-        {"hertell": ROOT / "processed" / "hertell" / "posts.jsonl"},
+        {
+            "hertell": ROOT / "processed" / "hertell" / "posts.jsonl",
+            "eab":     ROOT / "processed" / "eab"     / "posts.jsonl",
+        },
         schematic_refdes_path=ROOT / "processed" / "schematic_refdes.json",
     )
     print(f"built {DB_PATH}")
