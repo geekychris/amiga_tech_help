@@ -123,6 +123,21 @@
   .chip-action-card:hover { border-color: #fc6;
     background: linear-gradient(135deg, #3a3014 0%, #234 100%); }
   .chip-action-card strong { color: #cdd; }
+  /* Net-trace pills — purple/pink to match the on-canvas trace colour. */
+  .net-trace-row { display: flex; flex-wrap: wrap; gap: 4px; max-height: 130px; overflow-y: auto; }
+  .net-trace-pill {
+    background: #2a1a30; color: #f9c; border: 1px solid #3a274a;
+    border-radius: 99px; padding: 2px 8px;
+    font-family: ui-monospace, Menlo, monospace; font-size: 11px;
+    cursor: pointer; user-select: none;
+  }
+  .net-trace-pill small { color: #888; margin-left: 4px; }
+  .net-trace-pill:hover { background: #3a274d; color: #fcf; }
+  .net-trace-clear {
+    margin-top: 6px; background: #322; color: #fa8;
+    border: 1px solid #443; border-radius: 4px;
+    padding: 3px 8px; font-size: 11px; cursor: pointer;
+  }
   /* Header logo for subpages — small thumbnail of the BoingTrace mark. */
   header .nav-logo { width: 24px; height: 24px; vertical-align: middle;
                      margin-right: 8px; border-radius: 4px; flex-shrink: 0; }
@@ -546,9 +561,12 @@
   // ---- parts overlay ------------------------------------------------------
   let selectedRefdes = null;
   let hoveredRefdes  = null;
+  let tracedNet      = null;   // when set, draw all pins on this net + connecting line
 
   // Cached parts list with native-unit positions for hit testing.
   let partList = [];   // [{ref, x, y, w, h, layer}]
+  // {netname: [{ref, pin, x, y, layer}]} — built alongside partList.
+  let netIndex = {};
 
   function buildPartList() {
     if (!parts || !info) return;
@@ -556,6 +574,7 @@
     const bh = parseFloat(info.pcb_height) * dpi;
     flipY = calib.flipY;
     partList = [];
+    netIndex = {};
     for (const [ref, p] of Object.entries(parts)) {
       if (!p) continue;
       // amigapcb stores positions in inches; convert to native pcb units.
@@ -572,6 +591,7 @@
       // pin — which read as "the box is somewhere weird, not on the chip".
       const pins = p.pins ? Object.values(p.pins) : [];
       const pxs = [], pys = [];
+      const layer = (p.layer || 'TOP').toUpperCase();
       for (const pin of pins) {
         const px = parseFloat(pin.x) * dpi + calib.dx;
         let   py = parseFloat(pin.y) * dpi;
@@ -579,6 +599,14 @@
         py += calib.dy;
         if (!isFinite(px) || !isFinite(py)) continue;
         pxs.push(px); pys.push(py);
+        // Net membership index. Skip the catch-all node-key entries that
+        // amigapcb generates for un-named connections.
+        const netname = (pin.netname || '').trim();
+        if (netname) {
+          (netIndex[netname] = netIndex[netname] || []).push({
+            ref, pin: pin.pin, x: px, y: py, layer,
+          });
+        }
       }
       let xmin, ymin, xmax, ymax;
       if (pxs.length) {
@@ -628,6 +656,51 @@
         ctx.fillStyle = 'rgba(255,204,102,0.55)';
         ctx.beginPath(); ctx.arc(p.cx, p.cy, dotR, 0, Math.PI*2); ctx.fill();
       }
+    }
+
+    // ---- Net trace overlay ----
+    // When a net is traced, draw a pulsing dot at every pin on that net
+    // (both layers — we want to see through the board) and a connecting
+    // polyline ordered by nearest-neighbor walk so the user can follow it.
+    if (tracedNet && netIndex[tracedNet]) {
+      const pins = netIndex[tracedNet].slice();
+      // Order pins by a simple greedy nearest-neighbor walk for a readable
+      // path. With 50+ pins this is O(n^2) but n is small.
+      const ordered = [];
+      let cur = pins.shift();
+      ordered.push(cur);
+      while (pins.length) {
+        let bestI = 0, bestD = Infinity;
+        for (let i = 0; i < pins.length; i++) {
+          const dx = pins[i].x - cur.x, dy = pins[i].y - cur.y;
+          const d = dx*dx + dy*dy;
+          if (d < bestD) { bestD = d; bestI = i; }
+        }
+        cur = pins.splice(bestI, 1)[0];
+        ordered.push(cur);
+      }
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,150,255,0.85)';
+      ctx.lineWidth = Math.max(2 / scale, 1.2);
+      ctx.setLineDash([8/scale, 6/scale]);
+      ctx.beginPath();
+      ordered.forEach((pin, i) => {
+        if (i === 0) ctx.moveTo(pin.x, pin.y); else ctx.lineTo(pin.x, pin.y);
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // Pulsing dots at every pin (both layers — the trace transcends sides).
+      const phase = (Date.now() % 1000) / 1000;
+      const dotSize = Math.max(4/scale, 3) * (1 + 0.25*Math.sin(phase*Math.PI*2));
+      for (const pin of ordered) {
+        ctx.fillStyle = pin.layer === 'BOT'
+          ? 'rgba(180,120,255,0.95)'
+          : 'rgba(255,160,255,0.95)';
+        ctx.beginPath(); ctx.arc(pin.x, pin.y, dotSize, 0, Math.PI*2); ctx.fill();
+      }
+      ctx.restore();
+      // Keep the animation going while traced.
+      requestAnimationFrame(render);
     }
 
     for (const p of partList) {
@@ -824,7 +897,52 @@
                   + (modelCode ? `<span style="color:#888;margin-left:6px;font-size:11px;">scoped to ${modelCode}</span>` : '')
                   + resolvedLine
                   + `<div id="sel-v" style="margin-top:6px;"></div>`
-                  + `<div id="sel-jump" style="margin-top:8px;"></div>`;
+                  + `<div id="sel-jump" style="margin-top:8px;"></div>`
+                  + `<div id="sel-nets" style="margin-top:8px;"></div>`;
+
+    // Net-tracer affordance — list every net this part touches, click to
+    // highlight the entire net.
+    const traceRef = kind === 'refdes' ? value : resolvedRefdes;
+    if (traceRef && parts && parts[traceRef]) {
+      const pinList = Object.values(parts[traceRef].pins || {});
+      const nets = new Map();
+      for (const pin of pinList) {
+        const n = (pin.netname || '').trim();
+        if (!n) continue;
+        if (!nets.has(n)) nets.set(n, []);
+        nets.get(n).push(pin.pin);
+      }
+      const sorted = [...nets.entries()].sort((a, b) => {
+        if (b[1].length !== a[1].length) return b[1].length - a[1].length;
+        return a[0].localeCompare(b[0]);
+      });
+      if (sorted.length) {
+        const items = sorted.slice(0, 24).map(([nm, pins]) => {
+          const span = (netIndex[nm] || []).length;
+          return `<button class="net-trace-pill" data-net="${esc(nm)}"
+            title="trace ${esc(nm)} (${span} pin${span!==1?'s':''} across ${new Set((netIndex[nm]||[]).map(p=>p.ref)).size} parts)">
+            ${esc(nm)} <small>${span}</small>
+          </button>`;
+        }).join('');
+        document.getElementById('sel-nets').innerHTML =
+          `<div style="font-size:10px;color:#888;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:4px;">Nets on ${esc(traceRef)} — click to trace</div>`
+          + `<div class="net-trace-row">${items}</div>`
+          + (tracedNet ? `<button class="net-trace-clear" id="net-clear">clear net trace (${esc(tracedNet)})</button>` : '');
+        document.querySelectorAll('.net-trace-pill').forEach(b => {
+          b.addEventListener('click', () => {
+            tracedNet = b.dataset.net;
+            render();
+            doLookup(kind, value);   // refresh to show "clear" button
+          });
+        });
+        const clr = document.getElementById('net-clear');
+        if (clr) clr.addEventListener('click', () => {
+          tracedNet = null;
+          render();
+          doLookup(kind, value);
+        });
+      }
+    }
     // Prominent "📐 open schematic" affordance: one click from clicking a
     // part on the PCB (or typing a chip name) to seeing it on the schematic.
     // For chip kind we look up the schematic via the resolved refdes.
