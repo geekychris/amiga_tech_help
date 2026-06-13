@@ -1,188 +1,253 @@
 /* viewer/filter-tab.js
  *
- * Parametric filter panel. Shared by board.html, board-svg.html,
- * board-netscope.html.
+ * Unified Search. One text box, with optional inline structured syntax,
+ * facet chips that derive from the current result set, and rich cards
+ * that surface every extracted field (refdes, chip, model, source).
  *
  *   AmigaFilter.init({
- *     root: document.getElementById('tab-filter'),  // container
- *     modelCode: 'A4000',                            // optional scope default
- *     panInCurrentView: (refdes) => {...},           // callback for pill click
+ *     root: document.getElementById('tab-filter'),  // container element
+ *     modelCode: 'A4000',                            // optional default model scope
+ *     panInCurrentView: (refdes) => {...},
+ *     currentBoardDir, viewerKind, chipMap,
  *   });
  *
- * Renders:
- *   - Multi-field filter form (refdes, chip, model, FTS, char range, sort)
- *   - Live facets in a right column (refdes/chip/model counts that the
- *     current filter set narrows down to — click to AND-in)
- *   - Sortable results table (title / heading / chars / score)
- *   - "Export CSV" + paging
+ * Inline query syntax (the box accepts plain text plus any combination of):
+ *   refdes:U175           filter to sections that mention U175
+ *   refdes:U175,U176      OR within the field
+ *   chip:Paula            scope to one of the named custom chips
+ *   model:A4000           scope to one of the Amiga model codes
+ *   min:500 / max:5000    bound character count
+ *   mode:semantic         switch to cosine/embedding ranking
+ *   mode:keyword          (default) FTS5 ranking
+ *   sort:score|chars|title|recent
+ *
+ * Anything not matching `key:value` becomes the free-text query that is
+ * passed as `q=` (FTS) or as the embedding input (semantic).
  */
 window.AmigaFilter = (function () {
   'use strict';
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
 
+  // Recognised structured keys. The values are split on commas at the
+  // server boundary (the existing /api/filter supports OR-within-field).
+  const KEYS = new Set(['refdes','chip','model','min','max','sort','mode']);
+
+  /** Parse `green screen refdes:U175 chip:Paula model:A4000`
+   *   into  { refdes:'U175', chip:'Paula', model:'A4000', q:'green screen' }
+   *  Keys whose values contain commas keep them ("refdes:U175,U176").
+   */
+  function parseQuery(text) {
+    const out = { q: '' };
+    const free = [];
+    const tokens = (text || '').match(/"[^"]*"|\S+/g) || [];
+    for (const t of tokens) {
+      const eq = t.indexOf(':');
+      if (eq > 0) {
+        const k = t.slice(0, eq).toLowerCase();
+        const v = t.slice(eq + 1);
+        if (KEYS.has(k)) { out[k] = v; continue; }
+      }
+      free.push(t);
+    }
+    out.q = free.join(' ').trim();
+    return out;
+  }
+
+  /** Build a human-readable description of the active filters. */
+  function describe(parsed) {
+    const parts = [];
+    if (parsed.q)      parts.push(`text matching <code>${esc(parsed.q)}</code>`);
+    if (parsed.refdes) parts.push(`refdes <code>${esc(parsed.refdes)}</code>`);
+    if (parsed.chip)   parts.push(`chip <code>${esc(parsed.chip)}</code>`);
+    if (parsed.model)  parts.push(`model <code>${esc(parsed.model)}</code>`);
+    if (parsed.min || parsed.max) {
+      parts.push(`chars ${parsed.min || 0}-${parsed.max || '∞'}`);
+    }
+    if (parsed.mode === 'semantic') parts.push(`<b style="color:#9df">semantic</b> rank`);
+    return parts.join(' · ');
+  }
+
   function init(opts) {
     const { root, modelCode, panInCurrentView } = opts;
     root.innerHTML = `
-      <h2>Parametric filter</h2>
-      <p style="color:#888; font-size:11px; margin-top:0;">
-        AND across fields, OR within each field (use commas). No LLM —
-        deterministic SQL over the corpus index.
-      </p>
-      <form id="flt-form" class="flt-form" autocomplete="off">
-        <label>Refdes:
-          <input id="flt-refdes" placeholder="U175, U176, …">
-        </label>
-        <label>Chip:
-          <input id="flt-chip" placeholder="Paula, Lisa, …">
-        </label>
-        <label>Model:
-          <input id="flt-model" placeholder="A4000, A1200, …" value="${esc(modelCode || '')}">
-        </label>
-        <label>Text (FTS5):
-          <input id="flt-q" placeholder='"green screen" OR battery'>
-        </label>
-        <div class="flt-row">
-          <label>Min chars: <input type="number" id="flt-min" min="0" style="width:80px;"></label>
-          <label>Max chars: <input type="number" id="flt-max" min="0" style="width:80px;"></label>
-          <label>Sort:
-            <select id="flt-sort">
-              <option value="score">relevance</option>
-              <option value="chars">length</option>
-              <option value="title">title</option>
-              <option value="recent">id (recent)</option>
-            </select>
-          </label>
-        </div>
-        <div class="flt-row" style="justify-content:flex-end;">
-          <button type="reset" id="flt-reset">Reset</button>
-          <button type="submit" id="flt-run">Apply</button>
-          <button type="button" id="flt-csv" title="Export current results as CSV">Export CSV</button>
-        </div>
-      </form>
-      <div class="flt-status" id="flt-status">Set any filter and Apply.</div>
-      <h2>Facets (within current filter)</h2>
-      <div id="flt-facets" class="flt-facets placeholder">none yet</div>
-      <h2>Results</h2>
-      <div id="flt-results" class="flt-results placeholder">no query yet.</div>
+      <div class="srch-wrap">
+        <input id="srch-input" autocomplete="off" spellcheck="false"
+               placeholder='e.g. "yellow screen" or refdes:U175 model:A4000'>
+        <button type="button" id="srch-go">Search</button>
+      </div>
+      <div class="srch-hint">
+        Plain text + optional <code>refdes:</code>, <code>chip:</code>,
+        <code>model:</code>, <code>min:</code>, <code>max:</code>,
+        <code>mode:semantic</code>, <code>sort:</code>.
+        Comma-list inside a field = OR (<code>refdes:U175,U176</code>).
+      </div>
+      <div id="srch-mode">
+        <label><input type="radio" name="srch-mode-radio" value="keyword" checked> keyword (FTS5)</label>
+        <label><input type="radio" name="srch-mode-radio" value="semantic"> semantic (cosine over embeddings)</label>
+      </div>
+      <div id="srch-desc" class="srch-desc"></div>
+      <div id="srch-facets" class="srch-facets"></div>
+      <div id="srch-results" class="srch-results placeholder">no query yet.</div>
     `;
 
-    const form    = root.querySelector('#flt-form');
-    const status  = root.querySelector('#flt-status');
-    const facets  = root.querySelector('#flt-facets');
-    const results = root.querySelector('#flt-results');
+    const input    = root.querySelector('#srch-input');
+    const go       = root.querySelector('#srch-go');
+    const desc     = root.querySelector('#srch-desc');
+    const facets   = root.querySelector('#srch-facets');
+    const results  = root.querySelector('#srch-results');
 
     let lastData = null;
-    let offset   = 0;
-    const LIMIT  = 50;
+    let offset = 0;
+    const LIMIT = 25;
 
-    form.addEventListener('submit', (e) => { e.preventDefault(); offset = 0; run(); });
-    form.addEventListener('reset',  (e) => {
-      e.preventDefault();
-      ['flt-refdes','flt-chip','flt-q','flt-min','flt-max'].forEach(id =>
-        root.querySelector('#'+id).value = '');
-      root.querySelector('#flt-model').value = modelCode || '';
-      root.querySelector('#flt-sort').value = 'score';
-      offset = 0;
-      lastData = null;
-      results.className = 'flt-results placeholder';
-      results.textContent = 'no query yet.';
-      facets.className = 'flt-facets placeholder';
-      facets.textContent = 'none yet';
-      status.textContent = 'Set any filter and Apply.';
+    // Seed with the current board's model scope so the first query is
+    // already scoped to what the user is looking at.
+    if (modelCode) input.value = `model:${modelCode} `;
+
+    go.addEventListener('click', () => { offset = 0; run(); });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); offset = 0; run(); }
     });
-    root.querySelector('#flt-csv').addEventListener('click', () => exportCSV());
+    root.querySelectorAll('input[name=srch-mode-radio]').forEach(r =>
+      r.addEventListener('change', () => { offset = 0; run(); }));
 
     async function run() {
-      const params = readForm();
-      const url = new URL('/api/filter', location.origin);
-      for (const [k, v] of Object.entries(params)) {
-        if (v == null || v === '') continue;
-        url.searchParams.set(k, v);
-      }
-      url.searchParams.set('offset', offset);
-      url.searchParams.set('limit',  LIMIT);
-      status.textContent = 'filtering…';
-      results.className = 'flt-results placeholder';
-      results.textContent = '…';
+      const parsed = parseQuery(input.value);
+      const mode = (root.querySelector('input[name=srch-mode-radio]:checked') || {}).value || 'keyword';
+      desc.innerHTML = describe(parsed) || '<span style="color:#666;">set any filter or type free text to begin</span>';
+
+      // Both modes hit /api/filter. Keyword mode passes `q=` as FTS5 syntax
+      // and gets the existing score; semantic mode hits /api/semantic and
+      // we then enrich each hit with the structured filters via /api/filter
+      // intersection if needed.
+      // For simplicity, when mode=semantic we just call /api/semantic
+      // (which handles model scoping); inline structured filters apart
+      // from `model:` are ignored in semantic mode (and surfaced as a
+      // hint).
+      results.className = 'srch-results placeholder';
+      results.textContent = mode === 'semantic'
+        ? 'embedding + cosine ranking…'
+        : 'searching…';
       try {
-        const r = await fetch(url);
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        lastData = await r.json();
+        if (mode === 'semantic') {
+          const u = new URL('/api/semantic', location.origin);
+          u.searchParams.set('q', parsed.q || input.value);
+          if (parsed.model) u.searchParams.set('model', parsed.model);
+          u.searchParams.set('limit', String(LIMIT));
+          const r = await fetch(u);
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const d = await r.json();
+          lastData = { ...d, total: d.count, offset: 0, semantic: true, parsed };
+        } else {
+          const u = new URL('/api/filter', location.origin);
+          if (parsed.q)      u.searchParams.set('q',         parsed.q);
+          if (parsed.refdes) u.searchParams.set('refdes',    parsed.refdes);
+          if (parsed.chip)   u.searchParams.set('chip',      parsed.chip);
+          if (parsed.model)  u.searchParams.set('model',     parsed.model);
+          if (parsed.min)    u.searchParams.set('min_chars', parsed.min);
+          if (parsed.max)    u.searchParams.set('max_chars', parsed.max);
+          if (parsed.sort)   u.searchParams.set('sort',      parsed.sort);
+          u.searchParams.set('limit',  String(LIMIT));
+          u.searchParams.set('offset', String(offset));
+          const r = await fetch(u);
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          lastData = { ...await r.json(), semantic: false, parsed };
+        }
       } catch (e) {
-        results.className = 'flt-results placeholder';
-        results.textContent = 'filter error: ' + e.message;
+        results.className = 'srch-results placeholder';
+        results.textContent = `search error: ${e.message}`;
         return;
       }
       renderResults();
       renderFacets();
     }
 
-    function readForm() {
-      return {
-        refdes:    val('flt-refdes'),
-        chip:      val('flt-chip'),
-        model:     val('flt-model'),
-        q:         val('flt-q'),
-        min_chars: val('flt-min'),
-        max_chars: val('flt-max'),
-        sort:      val('flt-sort'),
-      };
+    function rankBadge(score, semantic) {
+      if (semantic) return `<span class="srch-rank semantic" title="cosine similarity 0..1">sim ${(score).toFixed(3)}</span>`;
+      return `<span class="srch-rank" title="filter score (refdes/chip count, etc.)">score ${score}</span>`;
     }
-    function val(id) { return root.querySelector('#'+id).value.trim() || null; }
 
     function renderResults() {
       const d = lastData; if (!d) return;
-      const total = d.total, count = d.count;
-      status.innerHTML = `Showing <b>${offset+1}-${offset+count}</b> of <b>${total}</b>`;
-      if (!count) {
-        results.className = 'flt-results placeholder';
+      const rows = d.results || [];
+      if (!rows.length) {
+        results.className = 'srch-results placeholder';
         results.textContent = 'no matches.';
         return;
       }
-      results.className = 'flt-results';
-      const rows = d.results.map(r => {
-        const refdesPills = (r.refdes || []).slice(0, 4).map(p =>
+      results.className = 'srch-results';
+      const cards = rows.map(r => {
+        const refdesPills = (r.refdes || []).slice(0, 8).map(p =>
           window.AmigaJumpMenu
             ? AmigaJumpMenu.pillHTML({ kind: 'refdes', value: p.refdes, count: p.cnt })
-            : `<span class="rd">${esc(p.refdes)}<small>${p.cnt}×</small></span>`
+            : `<span>${esc(p.refdes)} ${p.cnt}×</span>`
         ).join('');
-        return `<tr>
-          <td><a href="${esc(r.source_url)}" target="_blank">${esc(r.title || '(untitled)')}</a></td>
-          <td>${esc(r.heading || '—')}</td>
-          <td style="text-align:right;">${r.char_count}</td>
-          <td style="text-align:right;">${r.score}</td>
-          <td>${refdesPills}</td>
-        </tr>`;
+        const chipPills = (r.chips || []).slice(0, 4).map(p =>
+          window.AmigaJumpMenu
+            ? AmigaJumpMenu.pillHTML({ kind: 'chip', value: p.chip, count: p.cnt })
+            : `<span>${esc(p.chip)} ${p.cnt}×</span>`
+        ).join('');
+        const modelChips = (r.models || []).map(m =>
+          `<span class="srch-modelchip">${esc(m)}</span>`).join('');
+        const sourceHost = (() => {
+          try { return new URL(r.source_url).host; } catch (e) { return ''; }
+        })();
+        const score = d.semantic ? r.similarity : (r.score ?? 0);
+        const snippet = r.snippet ? `<div class="srch-snippet">${r.snippet}</div>` : '';
+        return `<div class="srch-card">
+          <div class="srch-card-head">
+            <a class="srch-title" href="${esc(r.source_url)}" target="_blank">
+              ${esc(r.title || '(untitled)')}
+            </a>
+            <span class="srch-host">${esc(sourceHost)}</span>
+          </div>
+          <div class="srch-card-meta">
+            <span class="srch-heading">§ ${esc(r.heading || '(intro)')}</span>
+            <span class="srch-len">${r.char_count} chars</span>
+            ${rankBadge(score, d.semantic)}
+            ${modelChips}
+          </div>
+          ${snippet}
+          ${refdesPills || chipPills
+            ? `<div class="srch-pills">${refdesPills}${chipPills}</div>`
+            : ''}
+          <div class="srch-card-foot">
+            <a href="/api/section/${r.id}" target="_blank">section JSON</a>
+          </div>
+        </div>`;
       }).join('');
-      // Pagination — Prev / Next with appropriate enabled state.
-      const prevDisabled = offset === 0;
-      const nextDisabled = offset + count >= total;
-      results.innerHTML = `
-        <table class="flt-table">
-          <thead>
-            <tr>
-              <th>Title</th><th>Section heading</th>
-              <th style="text-align:right;">chars</th>
-              <th style="text-align:right;">score</th>
-              <th>Refdes</th>
-            </tr>
-          </thead>
-          <tbody>${rows}</tbody>
-        </table>
-        <div class="flt-page">
-          <button id="flt-prev" ${prevDisabled?'disabled':''}>← Prev</button>
-          <span style="color:#888;">offset ${offset} / total ${total}</span>
-          <button id="flt-next" ${nextDisabled?'disabled':''}>Next →</button>
-        </div>
-      `;
-      results.querySelector('#flt-prev').addEventListener('click', () => { offset = Math.max(0, offset - LIMIT); run(); });
-      results.querySelector('#flt-next').addEventListener('click', () => { offset += LIMIT; run(); });
+
+      // Paging — only relevant for keyword mode.
+      let pager = '';
+      if (!d.semantic) {
+        const total = d.total ?? rows.length;
+        const showing = `${offset+1}-${offset+rows.length}`;
+        const prevDisabled = offset === 0 ? 'disabled' : '';
+        const nextDisabled = (offset + rows.length >= total) ? 'disabled' : '';
+        pager = `<div class="srch-page">
+          <button id="srch-prev" ${prevDisabled}>← prev</button>
+          <span>${showing} of ${total}</span>
+          <button id="srch-next" ${nextDisabled}>next →</button>
+          <button id="srch-csv" title="Export this page as CSV">CSV</button>
+        </div>`;
+      } else {
+        pager = `<div class="srch-page semantic">top ${rows.length} by similarity</div>`;
+      }
+      results.innerHTML = cards + pager;
+
+      const prev = results.querySelector('#srch-prev');
+      const next = results.querySelector('#srch-next');
+      const csv  = results.querySelector('#srch-csv');
+      if (prev) prev.addEventListener('click', () => { offset = Math.max(0, offset - LIMIT); run(); });
+      if (next) next.addEventListener('click', () => { offset += LIMIT; run(); });
+      if (csv)  csv.addEventListener('click', exportCSV);
+
       if (window.AmigaJumpMenu) {
         AmigaJumpMenu.bindIn(results, {
           currentBoardDir: opts.currentBoardDir,
-          modelCode: opts.modelCode,
-          viewerKind: opts.viewerKind || 'kicanvas',
-          chipMap: opts.chipMap || {},
+          modelCode:       opts.modelCode,
+          viewerKind:      opts.viewerKind || 'kicanvas',
+          chipMap:         opts.chipMap || {},
           panInCurrentView,
         });
       }
@@ -190,34 +255,43 @@ window.AmigaFilter = (function () {
 
     function renderFacets() {
       const d = lastData; if (!d) return;
-      const f = d.facets || {};
-      if (!(f.refdes?.length || f.chips?.length || f.models?.length)) {
-        facets.className = 'flt-facets placeholder';
-        facets.textContent = 'no facets — try widening the filter.';
+      // /api/semantic doesn't return facets; only show them in keyword mode.
+      if (d.semantic) {
+        facets.innerHTML = '<span style="color:#666;font-size:11px;">facets are only available in keyword mode.</span>';
         return;
       }
-      facets.className = 'flt-facets';
-      const block = (label, items, kind) => {
+      const f = d.facets || {};
+      const block = (label, items, key) => {
         if (!items?.length) return '';
-        const pills = items.map(it => {
+        const pills = items.slice(0, 12).map(it => {
           const v = it.refdes || it.chip || it.model;
-          return `<button type="button" class="flt-facet" data-kind="${kind}" data-val="${esc(v)}">
+          return `<button class="srch-facet" data-key="${key}" data-val="${esc(v)}">
                     ${esc(v)} <small>${it.n}</small>
                   </button>`;
         }).join('');
-        return `<div class="flt-facet-group"><b>${label}</b>${pills}</div>`;
+        return `<div class="srch-facet-row"><b>${label}</b>${pills}</div>`;
       };
-      facets.innerHTML = block('Refdes', f.refdes, 'refdes')
-                       + block('Chips',  f.chips,  'chip')
-                       + block('Models', f.models, 'model');
-      facets.querySelectorAll('.flt-facet').forEach(b => {
+      facets.innerHTML = block('refdes', f.refdes, 'refdes')
+                       + block('chips',  f.chips,  'chip')
+                       + block('models', f.models, 'model');
+      facets.querySelectorAll('.srch-facet').forEach(b => {
         b.addEventListener('click', () => {
-          const kind = b.dataset.kind, v = b.dataset.val;
-          const input = root.querySelector(`#flt-${kind}`);
-          // AND-in: append to comma-list if not already present.
-          const existing = input.value.split(',').map(s => s.trim()).filter(Boolean);
-          if (!existing.includes(v)) existing.push(v);
-          input.value = existing.join(', ');
+          // Insert/extend an inline `key:val` token in the search box.
+          const txt = input.value;
+          const key = b.dataset.key, val = b.dataset.val;
+          // If a `key:...` token already exists, append val to it (comma-list).
+          const rx = new RegExp(`(^|\\s)${key}:([^\\s]+)`);
+          let next;
+          if (rx.test(txt)) {
+            next = txt.replace(rx, (m, lead, vals) => {
+              const set = new Set(vals.split(','));
+              set.add(val);
+              return `${lead}${key}:${[...set].join(',')}`;
+            });
+          } else {
+            next = (txt.trim() + ` ${key}:${val}`).trim();
+          }
+          input.value = next + ' ';
           offset = 0;
           run();
         });
@@ -232,20 +306,28 @@ window.AmigaFilter = (function () {
         const rd = (r.refdes||[]).map(p=>p.refdes).join('|');
         const cp = (r.chips ||[]).map(p=>p.chip).join('|');
         const md = (r.models||[]).join('|');
-        const row = [r.id, r.title, r.heading, r.char_count, r.score, r.source_url, rd, cp, md];
+        const score = lastData.semantic ? r.similarity : r.score;
+        const row = [r.id, r.title, r.heading, r.char_count, score, r.source_url, rd, cp, md];
         csv.push(row.map(v => {
           const s = String(v ?? '').replace(/"/g, '""');
           return /[,\n"]/.test(s) ? `"${s}"` : s;
         }).join(','));
       }
-      const blob = new Blob([csv.join('\n')], {type: 'text/csv'});
+      const blob = new Blob([csv.join('\n')], { type: 'text/csv' });
       const url  = URL.createObjectURL(blob);
       const a    = document.createElement('a');
-      a.href = url; a.download = `boingtrace-filter-${Date.now()}.csv`;
+      a.href = url; a.download = `boingtrace-search-${Date.now()}.csv`;
       a.click();
       URL.revokeObjectURL(url);
     }
+
+    // If we were initialised with a model scope, run an empty initial query
+    // so the user sees a populated facet list / sample results right away.
+    if (modelCode) {
+      // Defer so the panel mounts first.
+      setTimeout(() => run(), 30);
+    }
   }
 
-  return { init };
+  return { init, parseQuery };
 })();

@@ -147,8 +147,7 @@
   <div class="tabs">
     <button data-tab="ask"    class="active">Ask AI</button>
     <button data-tab="lookup">Lookup</button>
-    <button data-tab="filter">Filter</button>
-    <button data-tab="search">Search</button>
+    <button data-tab="filter">Search</button>
   </div>
 
   <!-- Tab: Ask (LLM-powered symptom advisor) -->
@@ -188,24 +187,6 @@
   <!-- Tab: Filter (parametric multi-field AND search — no LLM, no embeddings) -->
   <div class="tab-pane" id="tab-filter"></div>
 
-  <!-- Tab: Search (keyword FTS5 OR semantic embeddings — no LLM) -->
-  <div class="tab-pane" id="tab-search">
-    <h2>Search</h2>
-    <div style="display:flex; gap:6px; margin-bottom:6px; font-size:11px;">
-      <label style="cursor:pointer;"><input type="radio" name="search-mode" value="fts" checked> keyword (FTS5)</label>
-      <label style="cursor:pointer;"><input type="radio" name="search-mode" value="semantic"> semantic (cosine)</label>
-    </div>
-    <form class="lookup-form" onsubmit="event.preventDefault(); doSearch(document.getElementById('inp-search').value)">
-      <input id="inp-search" placeholder='keyword: "green screen" OR battery · semantic: any natural-language phrase' autocomplete="off">
-      <button type="submit">Search</button>
-    </form>
-    <div style="margin-top:8px; color:#666; font-size:11px;" id="search-help">
-      Uses SQLite FTS5 syntax. Phrase = "in quotes". <code>NEAR()</code>, <code>AND</code>, <code>OR</code>, <code>NOT</code> all supported.
-    </div>
-
-    <h2>Results</h2>
-    <div id="search-results" class="placeholder">no query yet.</div>
-  </div>
 </aside>
 
 <script>
@@ -357,50 +338,20 @@
     }
   }
 
-  // ---- FTS5 search --------------------------------------------------------
-  async function doSearch(q) {
+  // ---- search bridge ------------------------------------------------------
+  // Old Search tab is gone; redirect to the unified Search tab (formerly
+  // 'filter'). Callers (e.g. KiCanvas net-click) just call doSearch(q) and
+  // we pre-fill the new search box.
+  function doSearch(q) {
     if (!q || q.length < 2) return;
-    activateTab('search');
-    const mode = (document.querySelector('input[name=search-mode]:checked') || {}).value || 'fts';
-    const results = document.getElementById('search-results');
-    results.textContent = mode === 'semantic' ? 'embedding query + cosine ranking…' : 'searching…';
-    // Update the help text under the search box to match the active mode.
-    const help = document.getElementById('search-help');
-    if (help) help.innerHTML = mode === 'semantic'
-      ? 'Embeds your query with <code>nomic-embed-text</code> and returns sections ranked by cosine similarity. No LLM call. Great for "find similar writing"; FTS is better when you know the exact phrase.'
-      : 'Uses SQLite FTS5 syntax. Phrase = "in quotes". <code>NEAR()</code>, <code>AND</code>, <code>OR</code>, <code>NOT</code> all supported.';
-    const url = new URL(mode === 'semantic' ? '/api/semantic' : '/api/search', location.origin);
-    url.searchParams.set('q', q);
-    url.searchParams.set('limit', '20');
-    if (mode === 'semantic' && modelCode) url.searchParams.set('model', modelCode);
-    try {
-      const data = await fetchJSON(url);
-      if (!data.results.length) {
-        results.classList.add('placeholder');
-        results.textContent = `no hits for "${q}".`;
-        return;
-      }
-      results.classList.remove('placeholder');
-      // FTS results have a `snippet` field; semantic doesn't. renderHits
-      // takes a withSnippet flag, but semantic results have `similarity`
-      // instead of `rank` — we'll feed them as if they were ranked.
-      if (mode === 'semantic') {
-        for (const r of data.results) r.rank = r.similarity;
-      }
-      renderHits(results, data.results, mode !== 'semantic');
-    } catch (e) {
-      results.classList.add('placeholder');
-      results.textContent = `${mode} search error: ` + e.message
-        + (mode === 'fts' ? ' (try simpler syntax)'
-          : ' (is Ollama up? Did embed.py run?)');
+    activateTab('filter');
+    const input = document.getElementById('srch-input');
+    if (input) {
+      input.value = q;
+      const go = document.getElementById('srch-go');
+      if (go) go.click();
     }
   }
-  // Re-run search when the user toggles modes (if there's already a query).
-  document.querySelectorAll('input[name=search-mode]').forEach(r =>
-    r.addEventListener('change', () => {
-      const q = document.getElementById('inp-search').value;
-      if (q) doSearch(q);
-    }));
 
   function activateTab(name) {
     for (const x of document.querySelectorAll('.tabs button')) x.classList.toggle('active', x.dataset.tab === name);

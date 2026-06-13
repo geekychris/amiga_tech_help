@@ -184,21 +184,35 @@ You will be given:
 
 Produce a focused diagnostic plan that ONLY references components actually
 present in the supplied ground truth (do not invent refdes). For each
-suggested check, name the refdes and what to measure or replace.
+suggested check, you MUST explain WHY this check is suggested — either by
+citing an excerpt that supports it (give the section_id) or by naming the
+electrical / architectural relationship that makes that component a
+suspect (e.g. "U175 buffers the IDE data bus; corruption on boot points
+here").
 
 Reply STRICTLY as a single JSON object with this shape:
 
 {
   "model":   "A4000" | "A2000" | ... | null,
-  "summary": "<one short paragraph naming the likely cause>",
+  "summary": "<one sentence naming the most likely root cause>",
+  "reasoning": "<2-4 sentence paragraph explaining your overall thinking:
+                what the symptoms point at, which subsystem is involved,
+                why these specific checks come next. Reference excerpt
+                numbers in [N] form when you use them, e.g. '[2] notes the
+                same failure mode on A4000 Rev B'>",
   "checks": [
     {
-      "step":      "<imperative instruction>",
+      "step":      "<imperative instruction — what to measure / replace>",
       "refdes":    "U175"   | null,
       "chip":      "Paula"  | null,
-      "why":       "<short reason this is suspect>",
+      "why":       "<one or two sentences explaining WHY this component is
+                    suspect. Cite an excerpt id like '[3]' or 'sec 55' when
+                    the reason comes from the corpus, otherwise state the
+                    electrical role of the component>",
       "schematic": "A4000_Rb.pdf" | null,
-      "section_id": <integer or null pointing at a corpus section_id that supports this>
+      "section_ids": [<integers — corpus section_ids whose excerpts back
+                      this check; empty list if reasoning is from circuit
+                      knowledge rather than the corpus>]
     }
   ],
   "jump_targets": [
@@ -208,9 +222,15 @@ Reply STRICTLY as a single JSON object with this shape:
   ]
 }
 
-If you are not sure, say so in the summary and give the BEST checks you can
-based on the supplied context. Never fabricate refdes that aren't in the
-ground truth.
+Rules:
+  - `why` is REQUIRED on every check. A check with an empty or vacuous
+    `why` is worse than no check at all.
+  - `reasoning` is REQUIRED. Even if you're not sure, explain what the
+    symptoms suggest and what would discriminate between possibilities.
+  - Cite corpus excerpts by their [N] index from the prompt, or by
+    section_id. Be honest when a check is from circuit knowledge rather
+    than a specific guide.
+  - Never fabricate refdes that aren't in the ground truth.
 
 JSON output, no prose, no markdown fences."""
 
