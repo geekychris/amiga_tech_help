@@ -34,10 +34,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         curl wget git unzip rsync \
         python3 python3-pip python3-venv \
         tzdata \
+        libnss-mdns avahi-utils \
     && add-apt-repository -y ppa:kicad/kicad-9.0-releases \
     && apt-get update \
     && apt-get install -y --no-install-recommends kicad \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+ && if ! grep -q mdns /etc/nsswitch.conf; then \
+        sed -i 's/^hosts:.*/hosts: files mdns4_minimal [NOTFOUND=return] dns/' /etc/nsswitch.conf; \
+    fi
 
 # Where the app lives. We deliberately don't use /opt/ so a bind-mount can
 # overlay individual subdirs at runtime without losing the code.
