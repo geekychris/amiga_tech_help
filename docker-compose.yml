@@ -41,6 +41,10 @@ services:
       LOG_LEVEL:   ${LOG_LEVEL:-INFO}
       KICAD_CLI:   /usr/bin/kicad-cli
     volumes:
+      # Bind the host's avahi UNIX socket so libnss-mdns inside the container
+      # can resolve *.local hostnames (Ollama on spark.local etc.). The host
+      # has avahi-daemon already; we just expose its socket.
+      - /run/avahi-daemon/socket:/run/avahi-daemon/socket
       - ${DATA_DIR:-/srv/amiga}/raw:/app/raw
       - ${DATA_DIR:-/srv/amiga}/processed:/app/processed
       - ${DATA_DIR:-/srv/amiga}/kicad:/app/kicad
@@ -60,7 +64,7 @@ services:
     # during the embed step.
     network_mode: host
     environment:
-      OLLAMA_URL:  ${OLLAMA_URL:-http://127.0.0.1:11434}
+      OLLAMA_URL:  ${OLLAMA_URL:-http://spark.local:11434}
       EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
       LOG_LEVEL:   ${LOG_LEVEL:-INFO}
       KICAD_CLI:   /usr/bin/kicad-cli
@@ -68,7 +72,9 @@ services:
       SKIP_SCHEMATICS: ${SKIP_SCHEMATICS:-0}
       SKIP_CORPUS:     ${SKIP_CORPUS:-0}
       SKIP_EMBED:      ${SKIP_EMBED:-0}
+      SKIP_EAB:        ${SKIP_EAB:-1}
     volumes:
+      - /run/avahi-daemon/socket:/run/avahi-daemon/socket
       - ${DATA_DIR:-/srv/amiga}/raw:/app/raw
       - ${DATA_DIR:-/srv/amiga}/processed:/app/processed
       - ${DATA_DIR:-/srv/amiga}/kicad:/app/kicad
