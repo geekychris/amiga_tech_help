@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Schematic viewer</title>
+<title>BoingTrace — Schematic viewer</title>
 <style>
   :root { color-scheme: dark; }
   html, body { height: 100%; margin: 0; }
@@ -82,11 +82,15 @@
     padding: 4px 8px; border-radius: 4px; font-family: ui-monospace, Menlo, monospace;
     pointer-events: none;
   }
+  /* Header logo for subpages — small thumbnail of the BoingTrace mark. */
+  header .nav-logo { width: 24px; height: 24px; vertical-align: middle;
+                     margin-right: 8px; border-radius: 4px; flex-shrink: 0; }
 </style>
 </head>
 <body>
 
 <header>
+  <a href="./index.html" title="BoingTrace home" style="display:inline-flex;align-items:center;text-decoration:none;"><img src="./boingtrace.png" alt="BoingTrace" class="nav-logo"></a>
   <a id="back" href="./index.html">← Boards</a>
   <h1 id="title">Schematic</h1>
   <span class="pill" id="refdes-pill"></span>

@@ -3,16 +3,32 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Amiga Knowledge — Boards</title>
+<title>BoingTrace — Browse · Search · Repair · Build Amiga boards</title>
+<link rel="icon" type="image/png" href="./boingtrace.png">
 <style>
   :root { color-scheme: dark; }
   body {
     margin: 0; font: 14px/1.45 system-ui, -apple-system, sans-serif;
     background: #111; color: #ddd;
   }
-  header { padding: 12px 20px; border-bottom: 1px solid #333; display: flex; align-items: baseline; gap: 16px; }
-  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
-  header .sub { color: #888; font-size: 13px; }
+  /* Hero header — only on the landing page. The logo stays big so a first-
+   * time visitor sees what the app is. Subsequent pages use a slimmer
+   * header with a thumbnail (see board.html, board-svg.html, etc.). */
+  header.hero {
+    display: flex; align-items: center; gap: 24px;
+    padding: 24px 32px; border-bottom: 1px solid #333;
+    background: linear-gradient(135deg, #0e0e14 0%, #14151c 50%, #1a1422 100%);
+  }
+  header.hero img.logo { width: 160px; height: 160px; flex-shrink: 0;
+    border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.5); }
+  header.hero h1 {
+    font-size: 38px; margin: 0; line-height: 1.0; font-weight: 800;
+    background: linear-gradient(90deg, #f55, #69f); -webkit-background-clip: text;
+    background-clip: text; color: transparent; letter-spacing: -0.01em;
+  }
+  header.hero .tag { color: #cca; margin-top: 6px; font-size: 14px;
+    letter-spacing: 0.06em; text-transform: uppercase; font-weight: 500; }
+  header.hero .sub { color: #888; margin-top: 8px; font-size: 13px; max-width: 60ch; }
   nav { padding: 12px 20px; border-bottom: 1px solid #333; }
   nav a { color: #6cf; margin-right: 16px; text-decoration: none; font-size: 13px; }
   main { padding: 20px; }
@@ -35,14 +51,19 @@
 </head>
 <body>
 
-<header>
-  <h1>Amiga Knowledge</h1>
-  <span class="sub">Hardware repair knowledge base + board explorer · pre-alpha</span>
+<header class="hero">
+  <img src="./boingtrace.png" alt="BoingTrace logo" class="logo">
+  <div>
+    <h1>BoingTrace</h1>
+    <div class="tag">Browse · Search · Repair · Build · Amiga</div>
+    <div class="sub">Hardware repair knowledge base and interactive board explorer for the classic Commodore Amiga.</div>
+  </div>
 </header>
 
 <nav>
   <a href="./index.html">Boards</a>
   <a href="./schematics.html">Schematics (PDF)</a>
+  <a href="./about.html">About</a>
 </nav>
 
 <main>

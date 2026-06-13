@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BoingTrace — About</title>
+<link rel="icon" type="image/png" href="./boingtrace.png">
+<style>
+  :root { color-scheme: dark; }
+  body {
+    margin: 0; font: 15px/1.55 system-ui, -apple-system, sans-serif;
+    background: #111; color: #ddd;
+  }
+  header.hero {
+    display: flex; align-items: center; gap: 24px;
+    padding: 24px 32px; border-bottom: 1px solid #333;
+    background: linear-gradient(135deg, #0e0e14 0%, #14151c 50%, #1a1422 100%);
+  }
+  header.hero img.logo { width: 120px; height: 120px; flex-shrink: 0;
+    border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.5); }
+  header.hero h1 {
+    font-size: 32px; margin: 0; line-height: 1.0; font-weight: 800;
+    background: linear-gradient(90deg, #f55, #69f); -webkit-background-clip: text;
+    background-clip: text; color: transparent; letter-spacing: -0.01em;
+  }
+  header.hero .tag { color: #cca; margin-top: 6px; font-size: 13px;
+    letter-spacing: 0.06em; text-transform: uppercase; font-weight: 500; }
+  nav { padding: 12px 20px; border-bottom: 1px solid #333; }
+  nav a { color: #6cf; margin-right: 16px; text-decoration: none; font-size: 13px; }
+  main { padding: 32px; max-width: 80ch; line-height: 1.65; }
+  main h2 {
+    font-size: 13px; color: #888; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.06em;
+    margin: 36px 0 12px;
+    border-bottom: 1px solid #222; padding-bottom: 8px;
+  }
+  main h2:first-of-type { margin-top: 0; }
+  main p { color: #ccc; }
+  main a { color: #6cf; }
+  .authors {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 12px; margin: 18px 0;
+  }
+  .author {
+    background: #181820; border: 1px solid #2a2a35; border-radius: 8px;
+    padding: 14px 16px;
+  }
+  .author .name { color: #cdd; font-weight: 600; font-size: 15px; margin-bottom: 4px; }
+  .author .role { color: #888; font-size: 12px; }
+  .contact {
+    background: #14171c; border: 1px solid #233040;
+    padding: 14px 18px; border-radius: 8px; display: inline-block;
+    margin-top: 10px;
+  }
+  .contact code {
+    color: #9df; background: #0f1820; padding: 2px 8px; border-radius: 4px;
+    font-family: ui-monospace, Menlo, monospace; font-size: 13px;
+  }
+  .quote {
+    background: #14171c; border-left: 3px solid #f66;
+    padding: 12px 18px; margin: 18px 0 24px; font-style: italic; color: #bca;
+  }
+  .ack {
+    margin: 0; padding-left: 22px;
+  }
+  .ack li {
+    margin-bottom: 8px; color: #bbb;
+  }
+  .ack li b { color: #cdd; font-weight: 600; }
+  footer {
+    padding: 20px 32px; color: #666; font-size: 12px;
+    border-top: 1px solid #222; margin-top: 40px;
+  }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <img src="./boingtrace.png" alt="BoingTrace logo" class="logo">
+  <div>
+    <h1>BoingTrace</h1>
+    <div class="tag">Browse · Search · Repair · Build · Amiga</div>
+  </div>
+</header>
+
+<nav>
+  <a href="./index.html">Boards</a>
+  <a href="./schematics.html">Schematics (PDF)</a>
+  <a href="./about.html">About</a>
+</nav>
+
+<main>
+
+<h2>What this is</h2>
+<p>
+BoingTrace is a repair-and-rebuild companion for classic Commodore Amiga
+hardware. It combines an interactive PCB viewer (KiCanvas-rendered for
+boards we have KiCad sources for, plus a raster-and-parts overlay for
+boards we don't), the original Commodore schematic PDFs cross-indexed by
+reference designator down to (page, x, y), the community knowledge from
+forums and wikis, and a local-LLM advisor that ties symptoms back to
+specific components on a specific revision of a specific board.
+</p>
+
+<h2>Made by</h2>
+<div class="authors">
+  <div class="author"><div class="name">Chris Collins</div></div>
+  <div class="author"><div class="name">Stefan Reinaur</div></div>
+  <div class="author"><div class="name">Chris Hopper</div></div>
+</div>
+
+<div class="contact">
+  Contact: <code>chris@hitorro.com</code>
+</div>
+
+<h2>On the shoulders of giants</h2>
+<div class="quote">
+  This tool stands on the shoulders of giants. Without decades of community
+  reverse-engineering, scanning, schematic recreation, and selfless mirroring,
+  none of this would be possible.
+</div>
+
+<ul class="ack">
+  <li><b>Commodore-Amiga, Inc.</b> — for designing and shipping the original hardware whose engineering still rewards study 35 years later.</li>
+  <li><b>AmigaWiki</b> — for hosting the official Commodore service-manual schematic PDFs in a place we can mirror and link to.</li>
+  <li><b>amigapcb.org &amp; <a href="https://pcb.amiga.technology/">NetScope Amiga</a></b> — for the hand-traced PCB datasets behind every interactive board view for which no KiCad source exists.</li>
+  <li><b>The KiCad recreation community</b> — <a href="https://github.com/rhaamo/kicad-amiga2000">rhaamo</a> (A2000), <a href="https://github.com/iansbremner/ReAmiga-3000---KiCAD">iansbremner</a> + Hertell (A3000), <a href="https://github.com/SukkoPera/Raemixx500">SukkoPera</a> (A500+ / Rämixx 500), <a href="https://github.com/istedman/A600Reborn">istedman</a> (A600), <a href="https://github.com/Acill/A4000RevB">Acill</a> (A4000), <a href="https://github.com/BleuLlama/AmigaSchematics">BleuLlama</a> (peripherals) — for hundreds of hours redrawing original boards into open KiCad sources.</li>
+  <li><b><a href="https://kicanvas.org/">KiCanvas</a></b> — for an open-source browser-based KiCad renderer that lets us put the boards on the screen without a heavy server-side render.</li>
+  <li><b>Mozilla <a href="https://mozilla.github.io/pdf.js/">PDF.js</a></b> — for making it possible to pan and highlight inside a PDF schematic from the browser.</li>
+  <li><b>Hertell, Acill, the EAB forum, &amp; the <a href="https://bigbookofamigahardware.com/">Big Book of Amiga Hardware</a></b> — for writing down what actually fails, in what order, and how to test it.</li>
+  <li><b>Dave Haynie</b> — for scanning the original Commodore schematics and for designing many of the boards they describe.</li>
+</ul>
+
+<h2>License &amp; copyright</h2>
+<p>
+The application code (server, viewers, extractors) is original to BoingTrace.
+Cloned KiCad sources retain their upstream licenses (see each board's repo).
+KiCanvas is MIT. AmigaWiki PDF schematics are mirrored for personal reference
+and remain copyright their respective rights holders.
+</p>
+
+</main>
+
+<footer>
+  BoingTrace · pre-alpha · contact <a href="mailto:chris@hitorro.com">chris@hitorro.com</a>
+</footer>
+
+</body>
+</html>

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Board viewer (SVG)</title>
+<title>BoingTrace — Board viewer (SVG)</title>
 <link rel="stylesheet" href="./ask-tab.css">
 <style>
   :root { color-scheme: dark; }
@@ -120,11 +120,15 @@
     padding: 4px 8px; border-radius: 4px; font-family: ui-monospace, Menlo, monospace;
     pointer-events: none;
   }
+  /* Header logo for subpages — small thumbnail of the BoingTrace mark. */
+  header .nav-logo { width: 24px; height: 24px; vertical-align: middle;
+                     margin-right: 8px; border-radius: 4px; flex-shrink: 0; }
 </style>
 </head>
 <body>
 
 <header>
+  <a href="./index.html" title="BoingTrace home" style="display:inline-flex;align-items:center;text-decoration:none;"><img src="./boingtrace.png" alt="BoingTrace" class="nav-logo"></a>
   <a href="./index.html">← Boards</a>
   <h1 id="title">Board (SVG)</h1>
   <span class="meta" id="meta"></span>
