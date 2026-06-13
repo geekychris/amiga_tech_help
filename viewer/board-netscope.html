@@ -260,10 +260,11 @@
   //   dx     — px offset added to parts x (positive = move right)
   //   dy     — px offset added to parts y AFTER flip (positive = move down)
   const CALIB_KEY = `amiga.netscope.calib.${boardId}`;
-  // Universal default — empirically (-150, +50) with Y-flipped aligns the
-  // overlay reasonably across every NetScope board we've tested. Individual
-  // boards can override via the 🎯 align panel; saved values take precedence.
-  const DEFAULT_CALIB = { flipY: true, dx: -150, dy: 50 };
+  // Universal default — empirically (-150, +150) with Y-flipped aligns
+  // the overlay reasonably across every NetScope board we've tested.
+  // Individual boards can override via the 🎯 align panel; saved values
+  // take precedence.
+  const DEFAULT_CALIB = { flipY: true, dx: -150, dy: 150 };
   function loadCalib() {
     try {
       const raw = localStorage.getItem(CALIB_KEY);
