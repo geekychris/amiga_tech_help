@@ -12,6 +12,9 @@
 #   SKIP_CORPUS=1      skip the long wordpress mirror + extract.run_hertell
 #                      (just gives you PCB + schematics, no Wordpress knowledge base)
 #   SKIP_EAB=1         skip the EAB Playwright crawl (DEFAULT — opt in deliberately)
+#   SKIP_YOUTUBE=1     skip the YouTube channel crawl (DEFAULT — opt in)
+#   YT_CHANNELS        space-separated YouTube channels to crawl when
+#                      SKIP_YOUTUBE=0 (default: @ChrisEdwardsRestoration)
 #   SKIP_EMBED=1       skip the embedding step (still works without it; advise
 #                      degrades to FTS-only)
 #   OLLAMA_URL         where to find the Ollama daemon (default http://spark.local:11434)
@@ -95,6 +98,20 @@ else
         python3 -m crawl.eab_playwright || echo "(eab_playwright failed — keeping going)"
     fi
     python3 -m extract.run_eab || echo "(run_eab skipped — no EAB mirror)"
+fi
+
+# --------------------------------------------------------------------------
+step "YouTube repair channels (Chris Edwards et al)"
+if [[ "${SKIP_YOUTUBE:-1}" == "1" ]]; then
+    echo "SKIP_YOUTUBE=1 (default) — skipping. Set SKIP_YOUTUBE=0 to crawl."
+    echo "Channels: \$YT_CHANNELS (default: @ChrisEdwardsRestoration)."
+else
+    CHANNELS="${YT_CHANNELS:-@ChrisEdwardsRestoration}"
+    for chan in $CHANNELS; do
+        echo "  channel: $chan"
+        python3 -m crawl.youtube_channel "$chan" || echo "(yt crawl failed for $chan)"
+    done
+    python3 -m extract.run_youtube || echo "(run_youtube skipped — no YouTube mirror)"
 fi
 
 # --------------------------------------------------------------------------

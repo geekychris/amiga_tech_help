@@ -9,6 +9,7 @@ pdfplumber>=0.11
 # Crawl — only needed when you re-run the spiders.
 scrapy>=2.10
 playwright>=1.40    # needed for crawl/eab_playwright.py (Anubis JS challenge)
+yt-dlp>=2024.0      # needed for crawl/youtube_channel.py (channel + auto-subs)
 
 # Test
 pytest>=8.0

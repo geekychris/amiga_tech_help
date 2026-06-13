@@ -170,12 +170,19 @@ def build(
                 for idx, sec in enumerate(page.get("sections", [])):
                     text = sec.get("text") or ""
                     heading = sec.get("heading") or ""
+                    # For YouTube sections we deep-link each section to the
+                    # exact moment in the video by appending &t=<sec>s.
+                    sec_url = source_url
+                    start_sec = sec.get("start_sec")
+                    if page_type == "youtube" and start_sec is not None:
+                        glue = "&" if "?" in sec_url else "?"
+                        sec_url = f"{sec_url}{glue}t={int(start_sec)}s"
                     cur = conn.execute(
                         """INSERT INTO sections
                             (source_id, source_url, post_id, page_type,
                              title, heading, section_idx, text, char_count)
                            VALUES (?,?,?,?,?,?,?,?,?)""",
-                        (source_id, source_url, post_id, page_type,
+                        (source_id, sec_url, post_id, page_type,
                          title, heading, idx, text, len(text)),
                     )
                     sid = cur.lastrowid
@@ -215,9 +222,10 @@ def build(
 
 def _base_url_for(source: str) -> str:
     return {
-        "hertell": "https://wordpress.hertell.nu/",
+        "hertell":   "https://wordpress.hertell.nu/",
         "amigawiki": "https://www.amigawiki.org/",
-        "eab": "https://eab.abime.net/",
+        "eab":       "https://eab.abime.net/",
+        "youtube":   "https://www.youtube.com/",
     }.get(source, "")
 
 
@@ -227,6 +235,7 @@ if __name__ == "__main__":
         {
             "hertell": ROOT / "processed" / "hertell" / "posts.jsonl",
             "eab":     ROOT / "processed" / "eab"     / "posts.jsonl",
+            "youtube": ROOT / "processed" / "youtube" / "posts.jsonl",
         },
         schematic_refdes_path=ROOT / "processed" / "schematic_refdes.json",
     )
