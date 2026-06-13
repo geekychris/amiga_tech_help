@@ -802,6 +802,29 @@ def get_advise(
     return advise(q, model_override=model, chat_model=chat_model, k_retrieve=k_retrieve)
 
 
+# ---- date-resilient PDF route ---------------------------------------------
+# The AmigaWiki mirror lives at raw/amigawiki/<YYYY-MM-DD>/pdfs/. Hardcoding
+# a date in the UI breaks any deploy whose mirror was crawled on a different
+# day. /pdfs/<filename> resolves to the latest dated dir on disk.
+from fastapi.responses import FileResponse
+
+@app.get("/pdfs/{filename}")
+def get_pdf(filename: str):
+    safe = Path(filename).name
+    if safe != filename or "/" in filename or ".." in filename:
+        raise HTTPException(400, "bad filename")
+    base = ROOT / "raw" / "amigawiki"
+    if not base.is_dir():
+        raise HTTPException(503, "amigawiki mirror missing — run crawl/mirror_amigawiki_schematics.sh")
+    dated = sorted(d for d in base.iterdir() if d.is_dir() and d.name[:4].isdigit())
+    if not dated:
+        raise HTTPException(503, "no dated mirror under raw/amigawiki/")
+    path = dated[-1] / "pdfs" / safe
+    if not path.is_file():
+        raise HTTPException(404, f"PDF {safe!r} not in mirror {dated[-1].name}/pdfs/")
+    return FileResponse(path, media_type="application/pdf", filename=safe)
+
+
 # ---- static mounts ---------------------------------------------------------
 # Order matters: /api/* is defined above, so the SPA-style mounts below are
 # fine to live at /viewer, /kicad, /raw.

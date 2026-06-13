@@ -346,7 +346,7 @@ window.AmigaJumpMenu = (function () {
             + (ctx.currentBoardDir ? `&board=${encodeURIComponent(ctx.currentBoardDir)}` : '')
             + (ctx.modelCode ? `&model=${encodeURIComponent(ctx.modelCode)}` : '');
       } else {
-        url = `/raw/amigawiki/2026-06-11/pdfs/${encodeURIComponent(res.pdf.pdf)}#page=${res.pdf.page}`;
+        url = `/pdfs/${encodeURIComponent(res.pdf.pdf)}#page=${res.pdf.page}`;
       }
       window.open(url, '_blank');
       return;

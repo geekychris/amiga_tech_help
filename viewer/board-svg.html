@@ -626,7 +626,7 @@
   // ---- callbacks for the Ask tab ------------------------------------------
   function openPdf(pdfFile, page) {
     if (!pdfFile) return;
-    let url = `/raw/amigawiki/2026-06-11/pdfs/${encodeURIComponent(pdfFile)}`;
+    let url = `/pdfs/${encodeURIComponent(pdfFile)}`;
     if (page) url += `#page=${page}`;
     window.open(url, '_blank');
   }

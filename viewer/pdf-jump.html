@@ -169,7 +169,7 @@
 
   // PDF path under /raw/. We accept both the bare filename and a full path.
   const pdfUrl = pdfName.startsWith('/') ? pdfName
-               : `/raw/amigawiki/2026-06-11/pdfs/${encodeURIComponent(pdfName)}`;
+               : `/pdfs/${encodeURIComponent(pdfName)}`;
   document.getElementById('raw-pdf').href = pdfUrl + (initialPage ? `#page=${initialPage}` : '');
   document.getElementById('title').textContent = pdfName || '(no pdf)';
   document.getElementById('refdes-pill').textContent = refdes || '';

@@ -820,7 +820,7 @@
           const useViewer = !!pdf.xy;
           const dest = useViewer
             ? `./pdf-jump.html?pdf=${encodeURIComponent(pdf.pdf)}&refdes=${encodeURIComponent(schemRefdes)}&page=${pdf.page}&board=${encodeURIComponent(boardId)}${modelCode?'&model='+encodeURIComponent(modelCode):''}`
-            : `/raw/amigawiki/2026-06-11/pdfs/${encodeURIComponent(pdf.pdf)}#page=${pdf.page}`;
+            : `/pdfs/${encodeURIComponent(pdf.pdf)}#page=${pdf.page}`;
           const sub = useViewer
             ? `pans + highlights ${schemRefdes} on page ${pdf.page} of ${pdf.pdf}`
             : `opens ${pdf.pdf} at page ${pdf.page} (no xy index, so no auto-highlight)`;
@@ -953,7 +953,7 @@
 
   function openPdf(pdfFile, page) {
     if (!pdfFile) return;
-    let url = `/raw/amigawiki/2026-06-11/pdfs/${encodeURIComponent(pdfFile)}`;
+    let url = `/pdfs/${encodeURIComponent(pdfFile)}`;
     if (page) url += `#page=${page}`;
     window.open(url, '_blank');
   }
