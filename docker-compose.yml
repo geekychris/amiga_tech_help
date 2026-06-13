@@ -23,6 +23,11 @@ services:
       # Default to localhost-only — change to "0.0.0.0:8765:8765" or use a
       # reverse proxy to expose on the LAN.
       - "${BIND_ADDR:-127.0.0.1}:${BIND_PORT:-8765}:8765"
+    # Lets the container talk to services listening on the host's loopback
+    # (e.g. an Ollama daemon bound to 127.0.0.1:11434 on the host). Use
+    # http://host.docker.internal:11434 as OLLAMA_URL.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       OLLAMA_URL:  ${OLLAMA_URL:-http://spark.local:11434}
       CHAT_MODEL:  ${CHAT_MODEL:-llama3.2:latest}
@@ -45,8 +50,10 @@ services:
   setup:
     image: amiga-knowledge:latest
     profiles: ["setup"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
-      OLLAMA_URL:  ${OLLAMA_URL:-http://spark.local:11434}
+      OLLAMA_URL:  ${OLLAMA_URL:-http://host.docker.internal:11434}
       EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
       LOG_LEVEL:   ${LOG_LEVEL:-INFO}
       KICAD_CLI:   /usr/bin/kicad-cli
