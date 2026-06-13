@@ -260,11 +260,21 @@
   //   dx     — px offset added to parts x (positive = move right)
   //   dy     — px offset added to parts y AFTER flip (positive = move down)
   const CALIB_KEY = `amiga.netscope.calib.${boardId}`;
+  // Universal default — empirically (-150, +50) with Y-flipped aligns the
+  // overlay reasonably across every NetScope board we've tested. Individual
+  // boards can override via the 🎯 align panel; saved values take precedence.
+  const DEFAULT_CALIB = { flipY: true, dx: -150, dy: 50 };
   function loadCalib() {
     try {
-      const v = JSON.parse(localStorage.getItem(CALIB_KEY) || '{}');
-      return { flipY: !!v.flipY, dx: v.dx || 0, dy: v.dy || 0 };
-    } catch (e) { return { flipY: false, dx: 0, dy: 0 }; }
+      const raw = localStorage.getItem(CALIB_KEY);
+      if (!raw) return { ...DEFAULT_CALIB };
+      const v = JSON.parse(raw);
+      return {
+        flipY: 'flipY' in v ? !!v.flipY : DEFAULT_CALIB.flipY,
+        dx:    'dx' in v ? Number(v.dx) : DEFAULT_CALIB.dx,
+        dy:    'dy' in v ? Number(v.dy) : DEFAULT_CALIB.dy,
+      };
+    } catch (e) { return { ...DEFAULT_CALIB }; }
   }
   function saveCalib(c) {
     localStorage.setItem(CALIB_KEY, JSON.stringify(c));
@@ -374,7 +384,7 @@
   document.getElementById('align-flipy').onchange = (e) => { calib.flipY = e.target.checked; applyCalib(); };
   document.getElementById('align-dx').oninput     = (e) => { calib.dx = parseInt(e.target.value, 10); applyCalib(); };
   document.getElementById('align-dy').oninput     = (e) => { calib.dy = parseInt(e.target.value, 10); applyCalib(); };
-  document.getElementById('align-reset').onclick  = () => { calib = { flipY: false, dx: 0, dy: 0 }; applyCalib(); };
+  document.getElementById('align-reset').onclick  = () => { calib = { ...DEFAULT_CALIB }; applyCalib(); };
   document.getElementById('align-save').onclick   = () => {
     saveCalib(calib);
     const s = document.getElementById('align-status');
