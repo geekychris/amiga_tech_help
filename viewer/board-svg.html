@@ -160,16 +160,17 @@
 <aside id="sidebar">
 
   <div class="tabs" style="display:flex; gap:0; border-bottom:1px solid #333; margin-bottom:12px;">
-    <button data-tab="ask" class="active" style="background:transparent;color:#6cf;border:none;padding:8px 14px;cursor:pointer;font-size:13px;border-bottom:2px solid #6cf;">Ask</button>
+    <button data-tab="ask" class="active" style="background:transparent;color:#6cf;border:none;padding:8px 14px;cursor:pointer;font-size:13px;border-bottom:2px solid #6cf;">Ask AI</button>
     <button data-tab="lookup" style="background:transparent;color:#888;border:none;padding:8px 14px;cursor:pointer;font-size:13px;border-bottom:2px solid transparent;">Lookup</button>
+    <button data-tab="filter" style="background:transparent;color:#888;border:none;padding:8px 14px;cursor:pointer;font-size:13px;border-bottom:2px solid transparent;">Filter</button>
   </div>
 
   <!-- Ask: LLM-powered symptom advisor -->
   <div class="tab-pane" id="tab-ask">
-    <h2>Ask the corpus</h2>
+    <h2>Ask AI</h2>
     <form class="lookup-form">
       <input id="ask-input" placeholder='e.g. "yellow screen on boot" or "no audio"' autocomplete="off">
-      <button type="submit" id="ask-submit">Ask</button>
+      <button type="submit" id="ask-submit">Ask AI</button>
     </form>
   </div>
 
@@ -196,6 +197,9 @@
     <h2>Results</h2>
     <div id="results" class="placeholder">no query yet.</div>
   </div>
+
+  <!-- Filter: parametric AND-search (filter-tab.js) -->
+  <div class="tab-pane" id="tab-filter" style="display:none;"></div>
 </aside>
 
 <script>
@@ -500,8 +504,9 @@
       x.style.color = (x === b) ? '#6cf' : '#888';
       x.style.borderBottomColor = (x === b) ? '#6cf' : 'transparent';
     });
-    document.getElementById('tab-ask').style.display    = (b.dataset.tab === 'ask') ? 'block' : 'none';
+    document.getElementById('tab-ask').style.display    = (b.dataset.tab === 'ask')    ? 'block' : 'none';
     document.getElementById('tab-lookup').style.display = (b.dataset.tab === 'lookup') ? 'block' : 'none';
+    document.getElementById('tab-filter').style.display = (b.dataset.tab === 'filter') ? 'block' : 'none';
   });
 
   // ---- positions for jump-to-refdes ---------------------------------------
@@ -684,9 +689,23 @@
     onPdfPage: openPdf,
     onSwitchBoard: switchBoard,
   });
+  // ---- Filter tab init ----------------------------------------------------
+  function initFilter() {
+    if (!window.AmigaFilter) return setTimeout(initFilter, 50);
+    AmigaFilter.init({
+      root: document.getElementById('tab-filter'),
+      modelCode,
+      currentBoardDir: board,
+      viewerKind: 'svg',
+      chipMap: chipToSheet,
+      panInCurrentView: jumpToRefdes,
+    });
+  }
+  initFilter();
 </script>
 <script src="./jump-menu.js"></script>
 <script src="./ask-tab.js"></script>
+<script src="./filter-tab.js"></script>
 
 </body>
 </html>

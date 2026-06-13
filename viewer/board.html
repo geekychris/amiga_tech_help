@@ -145,17 +145,18 @@
 <aside id="sidebar">
 
   <div class="tabs">
-    <button data-tab="ask"    class="active">Ask</button>
+    <button data-tab="ask"    class="active">Ask AI</button>
     <button data-tab="lookup">Lookup</button>
+    <button data-tab="filter">Filter</button>
     <button data-tab="search">Search</button>
   </div>
 
   <!-- Tab: Ask (LLM-powered symptom advisor) -->
   <div class="tab-pane active" id="tab-ask">
-    <h2>Ask the corpus</h2>
+    <h2>Ask AI</h2>
     <form class="lookup-form">
       <input id="ask-input" placeholder='e.g. "yellow screen on boot" or "no audio"' autocomplete="off">
-      <button type="submit" id="ask-submit">Ask</button>
+      <button type="submit" id="ask-submit">Ask AI</button>
     </form>
   </div>
 
@@ -183,14 +184,21 @@
     <div id="results" class="placeholder">no query yet.</div>
   </div>
 
-  <!-- Tab: Search (FTS5 full-text) -->
+  <!-- Tab: Filter (parametric multi-field AND search — no LLM, no embeddings) -->
+  <div class="tab-pane" id="tab-filter"></div>
+
+  <!-- Tab: Search (keyword FTS5 OR semantic embeddings — no LLM) -->
   <div class="tab-pane" id="tab-search">
-    <h2>Full-text search</h2>
+    <h2>Search</h2>
+    <div style="display:flex; gap:6px; margin-bottom:6px; font-size:11px;">
+      <label style="cursor:pointer;"><input type="radio" name="search-mode" value="fts" checked> keyword (FTS5)</label>
+      <label style="cursor:pointer;"><input type="radio" name="search-mode" value="semantic"> semantic (cosine)</label>
+    </div>
     <form class="lookup-form" onsubmit="event.preventDefault(); doSearch(document.getElementById('inp-search').value)">
-      <input id="inp-search" placeholder='e.g. "green screen" OR battery' autocomplete="off">
+      <input id="inp-search" placeholder='keyword: "green screen" OR battery · semantic: any natural-language phrase' autocomplete="off">
       <button type="submit">Search</button>
     </form>
-    <div style="margin-top:8px; color:#666; font-size:11px;">
+    <div style="margin-top:8px; color:#666; font-size:11px;" id="search-help">
       Uses SQLite FTS5 syntax. Phrase = "in quotes". <code>NEAR()</code>, <code>AND</code>, <code>OR</code>, <code>NOT</code> all supported.
     </div>
 
@@ -340,11 +348,18 @@
   async function doSearch(q) {
     if (!q || q.length < 2) return;
     activateTab('search');
+    const mode = (document.querySelector('input[name=search-mode]:checked') || {}).value || 'fts';
     const results = document.getElementById('search-results');
-    results.textContent = 'searching…';
-    const url = new URL('/api/search', location.origin);
+    results.textContent = mode === 'semantic' ? 'embedding query + cosine ranking…' : 'searching…';
+    // Update the help text under the search box to match the active mode.
+    const help = document.getElementById('search-help');
+    if (help) help.innerHTML = mode === 'semantic'
+      ? 'Embeds your query with <code>nomic-embed-text</code> and returns sections ranked by cosine similarity. No LLM call. Great for "find similar writing"; FTS is better when you know the exact phrase.'
+      : 'Uses SQLite FTS5 syntax. Phrase = "in quotes". <code>NEAR()</code>, <code>AND</code>, <code>OR</code>, <code>NOT</code> all supported.';
+    const url = new URL(mode === 'semantic' ? '/api/semantic' : '/api/search', location.origin);
     url.searchParams.set('q', q);
     url.searchParams.set('limit', '20');
+    if (mode === 'semantic' && modelCode) url.searchParams.set('model', modelCode);
     try {
       const data = await fetchJSON(url);
       if (!data.results.length) {
@@ -353,12 +368,26 @@
         return;
       }
       results.classList.remove('placeholder');
-      renderHits(results, data.results, true);
+      // FTS results have a `snippet` field; semantic doesn't. renderHits
+      // takes a withSnippet flag, but semantic results have `similarity`
+      // instead of `rank` — we'll feed them as if they were ranked.
+      if (mode === 'semantic') {
+        for (const r of data.results) r.rank = r.similarity;
+      }
+      renderHits(results, data.results, mode !== 'semantic');
     } catch (e) {
       results.classList.add('placeholder');
-      results.textContent = 'search error: ' + e.message + ' (try simpler syntax)';
+      results.textContent = `${mode} search error: ` + e.message
+        + (mode === 'fts' ? ' (try simpler syntax)'
+          : ' (is Ollama up? Did embed.py run?)');
     }
   }
+  // Re-run search when the user toggles modes (if there's already a query).
+  document.querySelectorAll('input[name=search-mode]').forEach(r =>
+    r.addEventListener('change', () => {
+      const q = document.getElementById('inp-search').value;
+      if (q) doSearch(q);
+    }));
 
   function activateTab(name) {
     for (const x of document.querySelectorAll('.tabs button')) x.classList.toggle('active', x.dataset.tab === name);
@@ -596,6 +625,16 @@
       onPdfPage: openPdf,
       onSwitchBoard: switchBoard,
     });
+    if (window.AmigaFilter) {
+      AmigaFilter.init({
+        root: document.getElementById('tab-filter'),
+        modelCode,
+        currentBoardDir: board,
+        viewerKind: 'kicanvas',
+        chipMap: chipToSheet,
+        panInCurrentView: jumpToRefdes,
+      });
+    }
   }
   initAsk();
 </script>
@@ -604,6 +643,7 @@
 <script src="./kicanvas-relay.js"></script>
 <script src="./jump-menu.js"></script>
 <script src="./ask-tab.js"></script>
+<script src="./filter-tab.js"></script>
 <script type="module" src="./vendor/kicanvas.js"></script>
 
 </body>

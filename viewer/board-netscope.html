@@ -197,15 +197,16 @@
 
 <aside id="sidebar">
   <div class="tabs" style="display:flex; gap:0; border-bottom:1px solid #333; margin-bottom:12px;">
-    <button data-tab="ask" class="active" style="background:transparent;color:#6cf;border:none;padding:8px 14px;cursor:pointer;font-size:13px;border-bottom:2px solid #6cf;">Ask</button>
+    <button data-tab="ask" class="active" style="background:transparent;color:#6cf;border:none;padding:8px 14px;cursor:pointer;font-size:13px;border-bottom:2px solid #6cf;">Ask AI</button>
     <button data-tab="lookup" style="background:transparent;color:#888;border:none;padding:8px 14px;cursor:pointer;font-size:13px;border-bottom:2px solid transparent;">Lookup</button>
+    <button data-tab="filter" style="background:transparent;color:#888;border:none;padding:8px 14px;cursor:pointer;font-size:13px;border-bottom:2px solid transparent;">Filter</button>
   </div>
 
   <div class="tab-pane" id="tab-ask">
-    <h2>Ask the corpus</h2>
+    <h2>Ask AI</h2>
     <form class="lookup-form">
       <input id="ask-input" placeholder='e.g. "yellow screen on boot" or "no audio"' autocomplete="off">
-      <button type="submit" id="ask-submit">Ask</button>
+      <button type="submit" id="ask-submit">Ask AI</button>
     </form>
   </div>
 
@@ -225,6 +226,9 @@
     <h2>Results</h2>
     <div id="results" class="placeholder">no query yet.</div>
   </div>
+
+  <!-- Filter: parametric AND-search -->
+  <div class="tab-pane" id="tab-filter" style="display:none;"></div>
 </aside>
 
 <script>
@@ -777,8 +781,9 @@
       x.style.color = (x.dataset.tab === name) ? '#6cf' : '#888';
       x.style.borderBottomColor = (x.dataset.tab === name) ? '#6cf' : 'transparent';
     });
-    document.getElementById('tab-ask').style.display    = (name === 'ask') ? 'block' : 'none';
+    document.getElementById('tab-ask').style.display    = (name === 'ask')    ? 'block' : 'none';
     document.getElementById('tab-lookup').style.display = (name === 'lookup') ? 'block' : 'none';
+    document.getElementById('tab-filter').style.display = (name === 'filter') ? 'block' : 'none';
   }
   document.querySelector('.tabs').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-tab]'); if (b) activateTab(b.dataset.tab);
@@ -948,6 +953,18 @@
         onPdfPage: openPdf,
         onSwitchBoard: switchBoard,
       });
+
+      // Parametric filter tab.
+      if (window.AmigaFilter) {
+        AmigaFilter.init({
+          root: document.getElementById('tab-filter'),
+          modelCode,
+          currentBoardDir: boardId,
+          viewerKind: 'netscope',
+          chipMap: chipToRefdes || {},
+          panInCurrentView: jumpToRefdes,
+        });
+      }
     } catch (e) {
       document.getElementById('src-text').innerHTML =
         `<span style="color:#fa8">could not load board <code>${esc(boardId)}</code>: ${esc(e.message)}</span>`;
@@ -972,6 +989,7 @@
 </script>
 <script src="./jump-menu.js"></script>
 <script src="./ask-tab.js"></script>
+<script src="./filter-tab.js"></script>
 
 </body>
 </html>

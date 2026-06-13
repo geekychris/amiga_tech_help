@@ -177,6 +177,198 @@ def search(
     }
 
 
+@app.get("/api/filter")
+def filter_sections(
+    refdes: Optional[str] = Query(None, description="refdes(es); comma-separated for OR"),
+    chip:   Optional[str] = Query(None, description="chip(s); comma-separated for OR"),
+    model:  Optional[str] = Query(None, description="model(s); comma-separated for OR"),
+    q:      Optional[str] = Query(None, description="full-text substring (FTS5 syntax)"),
+    min_chars: Optional[int] = Query(None, ge=0),
+    max_chars: Optional[int] = Query(None, ge=0),
+    sort:   str = Query("score", regex="^(score|chars|title|recent)$"),
+    limit:  int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+) -> dict:
+    """Parametric AND-filter over the section corpus.
+
+    Each of `refdes`, `chip`, `model` may be a comma-separated OR-set
+    ("U175,U176") — within that field the values are OR-ed; across fields
+    the filters are AND-ed. `q` adds an FTS5 substring match against
+    sections_fts. `sort` ∈ {score, chars, title, recent}.
+
+    Returns:
+      { total, count, offset, results: [...], facets: {...} }
+    """
+    c = connect()
+    refdes_list = [r.strip().upper() for r in (refdes or "").split(",") if r.strip()]
+    chip_list   = [c2.strip()         for c2 in (chip or "").split(",")   if c2.strip()]
+    model_list  = [m.strip().upper()  for m in (model or "").split(",")   if m.strip()]
+
+    where: list[str] = []
+    params: list[object] = []
+
+    if refdes_list:
+        ph = ",".join("?" * len(refdes_list))
+        where.append(f"s.id IN (SELECT section_id FROM section_refdes WHERE refdes IN ({ph}))")
+        params.extend(refdes_list)
+    if chip_list:
+        ph = ",".join("?" * len(chip_list))
+        where.append(f"s.id IN (SELECT section_id FROM section_chips WHERE chip IN ({ph}))")
+        params.extend(chip_list)
+    if model_list:
+        ph = ",".join("?" * len(model_list))
+        where.append(f"s.id IN (SELECT section_id FROM section_models WHERE model IN ({ph}))")
+        params.extend(model_list)
+    if q:
+        where.append("s.id IN (SELECT rowid FROM sections_fts WHERE sections_fts MATCH ?)")
+        params.append(q)
+    if min_chars is not None:
+        where.append("s.char_count >= ?"); params.append(min_chars)
+    if max_chars is not None:
+        where.append("s.char_count <= ?"); params.append(max_chars)
+
+    where_sql = (" WHERE " + " AND ".join(where)) if where else ""
+
+    # Score = total refdes-cnt + chip-cnt for the matched filters (so a
+    # section that mentions U175 a lot ranks above one with a passing
+    # mention).
+    score_sql = (
+        "COALESCE((SELECT SUM(cnt) FROM section_refdes "
+        "          WHERE section_id = s.id" +
+        (f" AND refdes IN ({','.join('?'*len(refdes_list))})" if refdes_list else "") +
+        "), 0) + "
+        "COALESCE((SELECT SUM(cnt) FROM section_chips "
+        "          WHERE section_id = s.id" +
+        (f" AND chip IN ({','.join('?'*len(chip_list))})" if chip_list else "") +
+        "), 0)"
+    )
+    score_params = refdes_list + chip_list
+
+    order_by = {
+        "score":  "score DESC, s.char_count DESC",
+        "chars":  "s.char_count DESC",
+        "title":  "s.title COLLATE NOCASE ASC",
+        "recent": "s.id DESC",
+    }[sort]
+
+    total_row = c.execute(
+        f"SELECT COUNT(*) AS n FROM sections s{where_sql}", params
+    ).fetchone()
+    total = total_row["n"] if total_row else 0
+
+    sql = (
+        f"SELECT s.*, ({score_sql}) AS score "
+        f"FROM sections s{where_sql} "
+        f"ORDER BY {order_by} LIMIT ? OFFSET ?"
+    )
+    rows = c.execute(sql, (*score_params, *params, limit, offset)).fetchall()
+
+    ids = [r["id"] for r in rows]
+    extras = _refdes_for_sections(c, ids)
+
+    # Facets across the FULL filtered set (not just the page), so the user
+    # sees "12 sections mention Paula" etc.
+    facets: dict[str, list[dict]] = {"refdes": [], "chips": [], "models": []}
+    if ids or where_sql:
+        # Get all matching ids for facet aggregation.
+        all_ids = [r["id"] for r in c.execute(
+            f"SELECT s.id FROM sections s{where_sql}", params
+        )]
+        if all_ids:
+            ph = ",".join("?" * len(all_ids))
+            facets["refdes"] = [
+                {"refdes": r["refdes"], "n": r["n"]}
+                for r in c.execute(
+                    f"SELECT refdes, SUM(cnt) AS n FROM section_refdes "
+                    f"WHERE section_id IN ({ph}) GROUP BY refdes ORDER BY n DESC LIMIT 20",
+                    all_ids,
+                )
+            ]
+            facets["chips"] = [
+                {"chip": r["chip"], "n": r["n"]}
+                for r in c.execute(
+                    f"SELECT chip, SUM(cnt) AS n FROM section_chips "
+                    f"WHERE section_id IN ({ph}) GROUP BY chip ORDER BY n DESC LIMIT 15",
+                    all_ids,
+                )
+            ]
+            facets["models"] = [
+                {"model": r["model"], "n": r["n"]}
+                for r in c.execute(
+                    f"SELECT model, COUNT(*) AS n FROM section_models "
+                    f"WHERE section_id IN ({ph}) GROUP BY model ORDER BY n DESC",
+                    all_ids,
+                )
+            ]
+
+    return {
+        "filters": {"refdes": refdes_list, "chip": chip_list, "model": model_list,
+                    "q": q, "min_chars": min_chars, "max_chars": max_chars,
+                    "sort": sort},
+        "total": total, "count": len(rows), "offset": offset, "limit": limit,
+        "facets": facets,
+        "results": [
+            {**_section_row_to_dict(r), "score": r["score"],
+             **extras.get(r["id"], {})}
+            for r in rows
+        ],
+    }
+
+
+@app.get("/api/semantic")
+def semantic_search(
+    q: str = Query(..., min_length=3, description="natural-language query"),
+    limit: int = Query(20, ge=1, le=100),
+    model: Optional[str] = None,
+) -> dict:
+    """Embed the query with nomic-embed-text and rank corpus sections by
+    cosine similarity. No LLM generation step.
+
+    Use this when you want "find writing similar to this" rather than the
+    full Ask/RAG pipeline. `model` (optional) restricts to sections tagged
+    with a specific Amiga model (`A4000`, `A1200`, …).
+    """
+    import math
+    from .llm import embed, unpack_vec
+    c = connect()
+    qvec = embed(q)
+    qnorm = math.sqrt(sum(x*x for x in qvec)) or 1.0
+    # Pull every section embedding + section metadata. The corpus is small
+    # enough (<10k) that a Python-side cosine scan is fine.
+    rows = c.execute("""
+        SELECT s.id, s.source_url, s.post_id, s.title, s.heading,
+               s.section_idx, s.char_count, e.vec
+          FROM section_embeddings e
+          JOIN sections s ON s.id = e.section_id
+    """).fetchall()
+    if not rows:
+        raise HTTPException(503, "no section_embeddings — run `python -m extract.embed` first")
+    # Optional model filter via section_models.
+    if model:
+        m = model.upper()
+        allowed = {r[0] for r in c.execute(
+            "SELECT section_id FROM section_models WHERE model = ?", (m,)
+        ).fetchall()}
+        rows = [r for r in rows if r["id"] in allowed]
+    scored: list[tuple[float, dict]] = []
+    for r in rows:
+        vec = unpack_vec(r["vec"])
+        vnorm = math.sqrt(sum(x*x for x in vec)) or 1.0
+        cos = sum(a*b for a, b in zip(qvec, vec)) / (qnorm * vnorm)
+        scored.append((cos, _section_row_to_dict(r)))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    top = scored[:limit]
+    extras = _refdes_for_sections(c, [s[1]["id"] for s in top])
+    return {
+        "query": q,
+        "count": len(top),
+        "results": [
+            {**s, "similarity": round(score, 4), **extras.get(s["id"], {})}
+            for score, s in top
+        ],
+    }
+
+
 @app.get("/api/issues")
 def issues(
     refdes: Optional[str] = None,
