@@ -222,6 +222,7 @@
 
     <h2>Selected</h2>
     <div id="selected" class="placeholder">click a part on the board or type a refdes.</div>
+    <div id="ann-panel"></div>
 
     <h2>Results</h2>
     <div id="results" class="placeholder">no query yet.</div>
@@ -789,6 +790,11 @@
     const b = e.target.closest('button[data-tab]'); if (b) activateTab(b.dataset.tab);
   });
 
+  // Annotations panel — created once, retargeted each selection.
+  const annoCtrl = window.AmigaAnnotations
+    ? AmigaAnnotations.attach(document.getElementById('ann-panel'), { board: boardId, refdes: null })
+    : null;
+
   async function doLookup(kind, value) {
     if (!value) return;
     activateTab('lookup');
@@ -800,6 +806,11 @@
     if (kind === 'chip' && chipToRefdes[value]) {
       resolvedRefdes = chipToRefdes[value];
       jumpToRefdes(resolvedRefdes);
+    }
+    // Re-target the annotations panel.
+    if (annoCtrl) {
+      const r = kind === 'refdes' ? value : (resolvedRefdes || null);
+      if (r) annoCtrl.setRefdes(r);
     }
 
     const sel = document.getElementById('selected');
@@ -988,6 +999,7 @@
   }
 </script>
 <script src="./jump-menu.js"></script>
+<script src="./annotations.js"></script>
 <script src="./ask-tab.js"></script>
 <script src="./filter-tab.js"></script>
 

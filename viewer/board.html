@@ -179,6 +179,7 @@
 
     <h2>Selected</h2>
     <div id="selected" class="placeholder">click a part on the board, a pill, or type a query.</div>
+    <div id="ann-panel"></div>
 
     <h2>Results</h2>
     <div id="results" class="placeholder">no query yet.</div>
@@ -275,10 +276,22 @@
     }
   }
 
+  // ---- annotations panel (shared annotations.js) -------------------------
+  // Mounted once; setRefdes() retargets it as the user clicks around.
+  const annoCtrl = window.AmigaAnnotations
+    ? AmigaAnnotations.attach(document.getElementById('ann-panel'), { board, refdes: null })
+    : null;
+
   // ---- structured lookup (refdes / chip / model) --------------------------
   async function doLookup(kind, value) {
     if (!value) return;
     activateTab('lookup');
+    // Annotations track refdes only; for chip lookups we'll route through
+    // chip→refdes mapping below.
+    if (annoCtrl) {
+      if (kind === 'refdes') annoCtrl.setRefdes(value);
+      else if (kind === 'chip' && chipToSheet[value]?.refdes) annoCtrl.setRefdes(chipToSheet[value].refdes);
+    }
     const sel = document.getElementById('selected');
     sel.classList.remove('placeholder');
     // Prominent action card when looking up a chip that has a sheet on this
@@ -642,6 +655,7 @@
 <!-- Order: relay first (it sets up listeners), then KiCanvas which dispatches them. -->
 <script src="./kicanvas-relay.js"></script>
 <script src="./jump-menu.js"></script>
+<script src="./annotations.js"></script>
 <script src="./ask-tab.js"></script>
 <script src="./filter-tab.js"></script>
 <script type="module" src="./vendor/kicanvas.js"></script>

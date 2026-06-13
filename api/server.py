@@ -26,6 +26,7 @@ from pydantic import BaseModel
 
 from .db import connect, DB_PATH
 from .advise import advise
+from . import annotations as anno
 from .logging_config import get_logger
 
 log = get_logger("api.server")
@@ -33,6 +34,15 @@ log = get_logger("api.server")
 ROOT = Path(__file__).resolve().parent.parent
 
 app = FastAPI(title="amiga-knowledge", version="0.1")
+
+# Make sure the annotations table exists. The corpus tables get DROPped +
+# rebuilt on every `python -m api.db` run, but annotations are
+# user-generated and must survive. annotations.ensure_schema() uses
+# CREATE TABLE IF NOT EXISTS so it's a no-op after the first run.
+try:
+    anno.ensure_schema()
+except Exception as e:
+    log.warning("annotations.ensure_schema() failed: %s — table will be created lazily", e)
 
 
 @app.middleware("http")
@@ -957,6 +967,69 @@ def get_section(section_id: int) -> dict:
         "models": models,
         "linked_pdfs": pdfs,
     }
+
+
+class AnnotationCreateBody(BaseModel):
+    board:        str
+    refdes:       str
+    body:         str
+    author_name:  Optional[str] = None
+    client_token: Optional[str] = None
+
+
+class AnnotationUpdateBody(BaseModel):
+    body:         str
+    client_token: str
+
+
+@app.get("/api/annotations")
+def list_annotations(
+    board: Optional[str] = None,
+    refdes: Optional[str] = None,
+):
+    """List notes filtered by board and/or refdes (most recent first)."""
+    return {"annotations": anno.list_for(board=board, refdes=refdes)}
+
+
+@app.get("/api/annotations/counts")
+def annotation_counts(board: str):
+    """Per-refdes annotation counts for one board — used to badge pills."""
+    return {"board": board, "counts": anno.counts_by_refdes(board)}
+
+
+@app.post("/api/annotations")
+def create_annotation(body: AnnotationCreateBody):
+    try:
+        rec = anno.create(
+            board=body.board, refdes=body.refdes, body=body.body,
+            author_name=body.author_name, client_token=body.client_token,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return rec
+
+
+@app.patch("/api/annotations/{annotation_id}")
+def update_annotation(annotation_id: int, body: AnnotationUpdateBody):
+    try:
+        return anno.update(annotation_id, body.body, body.client_token)
+    except LookupError:
+        raise HTTPException(404, "annotation not found")
+    except PermissionError:
+        raise HTTPException(403, "client_token doesn't match the owner")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/annotations/{annotation_id}")
+def delete_annotation(annotation_id: int, client_token: str):
+    try:
+        anno.delete(annotation_id, client_token)
+    except LookupError:
+        raise HTTPException(404, "annotation not found")
+    except PermissionError:
+        raise HTTPException(403, "client_token doesn't match the owner")
+    return {"deleted": annotation_id}
 
 
 class AdviseBody(BaseModel):
