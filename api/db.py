@@ -22,6 +22,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DB_PATH = ROOT / "processed" / "knowledge.sqlite"
+# Auth-side data — users, audit_log, llm_log, annotations, feature_flags,
+# advise_feedback — lives in its own SQLite file. Keeping it separate from
+# knowledge.sqlite means no corpus-rebuild script (api.db, extract.embed,
+# the wiki-rebuild jobs) can touch user data. The 2026-06-14 incident,
+# where api.db.build() unlinked the whole file and wiped users + audit +
+# llm_log + annotations, is architecturally impossible under this split.
+AUTH_DB_PATH = ROOT / "processed" / "auth.sqlite"
 
 
 SCHEMA = """
@@ -115,6 +122,16 @@ def _ensure_dir() -> None:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 
+def connect_auth(db_path: Path = AUTH_DB_PATH) -> sqlite3.Connection:
+    """Open the auth-side SQLite (users / audit_log / llm_log /
+    annotations / feature_flags / advise_feedback). Caller closes."""
+    AUTH_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
 def build(
     jsonl_paths: dict[str, Path],
     db_path: Path = DB_PATH,
@@ -126,6 +143,19 @@ def build(
     schematic_refdes_path: processed/schematic_refdes.json (optional).
     """
     _ensure_dir()
+    # Belt-and-suspenders: take a backup snapshot of every processed/*.sqlite
+    # BEFORE we touch the file. Even though the in-place rebuild below is
+    # supposed to preserve aux tables (see comment further down), one bug
+    # is enough to lose users/audit/llm_log/annotations forever — and we
+    # already had one. The snapshot covers the next bug too.
+    if db_path.exists():
+        try:
+            from . import db_backup
+            db_backup.snapshot(stamp="pre-rebuild")
+        except Exception as e:
+            # Don't refuse to rebuild because the backup couldn't write
+            # — print and continue; the in-place rebuild is still safe.
+            print(f"  warning: pre-rebuild snapshot failed: {e}")
     # The SCHEMA below `DROP TABLE IF EXISTS` each corpus table and
     # recreates it — that's idempotent and SAFE for the aux tables
     # (users, audit_log, llm_log, annotations, feature_flags,

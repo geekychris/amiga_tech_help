@@ -100,6 +100,10 @@ def seeded(tmp_path, monkeypatch):
     monkeypatch.setattr(act_mod, "connect", lambda: (
         lambda c: (setattr(c, "row_factory", sqlite3.Row), c)[1]
     )(sqlite3.connect(db_path)))
+    # With the auth-DB split, activity.digest() also opens the corpus DB
+    # for the top_sections lookup. Patch the path so it reads the same
+    # fixture DB.
+    monkeypatch.setattr(act_mod, "_KNOWLEDGE_DB_PATH", db_path)
     return db_path, act_mod
 
 

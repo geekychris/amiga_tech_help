@@ -18,7 +18,7 @@ from __future__ import annotations
 import time
 from typing import Optional
 
-from .db import connect
+from .db import connect_auth as connect
 from .logging_config import get_logger
 
 log = get_logger("api.feedback")

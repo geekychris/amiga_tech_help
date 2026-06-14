@@ -30,7 +30,7 @@ from typing import Optional
 
 import bcrypt
 
-from .db import connect, DB_PATH
+from .db import connect_auth as connect, DB_PATH
 from .logging_config import get_logger
 
 log = get_logger("api.auth")

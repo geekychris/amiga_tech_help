@@ -15,7 +15,7 @@ import time
 import uuid
 from typing import Optional
 
-from .db import connect
+from .db import connect_auth as connect
 
 
 def ensure_schema() -> None:

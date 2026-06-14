@@ -25,7 +25,7 @@ from fastapi.responses import RedirectResponse, JSONResponse, FileResponse
 from pydantic import BaseModel
 import time as _time
 
-from .db import connect, DB_PATH
+from .db import connect, connect_auth, DB_PATH
 from .advise import advise
 from . import annotations as anno
 from . import auth as auth_mod
@@ -262,9 +262,11 @@ def admin_disable_user(request: Request, user_id: int):
 def admin_reset_password(request: Request, user_id: int, new_password: str = Form(...)):
     require_admin(request)
     auth_mod.set_password(user_id, new_password)
-    # Force the next login to ask for a fresh one.
-    connect().execute("UPDATE users SET must_change_password = 1 WHERE id = ?", (user_id,))
-    connect().commit()
+    # Force the next login to ask for a fresh one. Users live in the
+    # auth DB, not the corpus DB — use connect_auth.
+    c = connect_auth()
+    c.execute("UPDATE users SET must_change_password = 1 WHERE id = ?", (user_id,))
+    c.commit()
     return {"ok": True}
 
 

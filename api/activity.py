@@ -13,7 +13,7 @@ import json
 import re
 import time
 
-from .db import connect
+from .db import connect_auth as connect, DB_PATH as _KNOWLEDGE_DB_PATH
 from .logging_config import get_logger
 
 log = get_logger("api.activity")
@@ -138,14 +138,21 @@ def digest(since_hours: int = 168) -> dict:
     top_sections: list[dict] = []
     if section_counts:
         sorted_ids = sorted(section_counts.items(), key=lambda kv: -kv[1])[:15]
-        # Look up section metadata in one round-trip.
-        ph = ",".join("?" * len(sorted_ids))
-        rows = conn.execute(
-            f"SELECT id, title, heading, source_url FROM sections "
-            f"WHERE id IN ({ph})",
-            [sid for sid, _ in sorted_ids],
-        )
-        by_id = {r["id"]: dict(r) for r in rows}
+        # sections live in knowledge.sqlite; auth-side llm_log is on a
+        # different DB, so we open the corpus DB directly for this lookup.
+        import sqlite3 as _sq3
+        knowledge = _sq3.connect(_KNOWLEDGE_DB_PATH)
+        knowledge.row_factory = _sq3.Row
+        try:
+            ph = ",".join("?" * len(sorted_ids))
+            rows = knowledge.execute(
+                f"SELECT id, title, heading, source_url FROM sections "
+                f"WHERE id IN ({ph})",
+                [sid for sid, _ in sorted_ids],
+            )
+            by_id = {r["id"]: dict(r) for r in rows}
+        finally:
+            knowledge.close()
         for sid, n in sorted_ids:
             meta = by_id.get(sid, {})
             top_sections.append({
