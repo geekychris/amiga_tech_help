@@ -123,6 +123,7 @@ window.AmigaJumpMenu = (function () {
       : `Open <code>${esc(value)}</code> in…`;
     pop.innerHTML = `
       <div class="dchip-pop-title">${heading}</div>
+      <div class="dchip-bom" style="display:none;"></div>
       <button class="dchip-opt dchip-opt-pan" type="button" data-act="pan">
         <span class="dchip-opt-ic">📍</span>
         <span class="dchip-opt-lbl"><b>Pan / highlight in this view</b><br><small class="dchip-sub"></small></span>
@@ -242,6 +243,50 @@ window.AmigaJumpMenu = (function () {
           ? `no NetScope mirror for ${ctx.modelCode}`
           : 'unknown board — model not detected',
       });
+    }
+
+    // BOM: if we're on a board AND have a refdes to look up, fetch its
+    // {value, footprint, sheet, source} from /api/bom and render in the
+    // little header chip above the action list. Failure modes are quiet —
+    // older boards may have no BOM, and that's fine.
+    if (ctx.currentBoardDir && refdesForJump) {
+      fetch(`/api/bom/${encodeURIComponent(ctx.currentBoardDir)}/${encodeURIComponent(refdesForJump)}`)
+        .then(r => r.ok ? r.json() : null)
+        .then(d => {
+          if (!d || !pop.isConnected) return;
+          const box = pop.querySelector('.dchip-bom');
+          if (!box) return;
+          const parts = [];
+          if (d.value)     parts.push(`<span><b>value</b> <code>${esc(d.value)}</code></span>`);
+          if (d.footprint) parts.push(`<span><b>fp</b> <code>${esc(d.footprint)}</code></span>`);
+          if (d.sheet)     parts.push(`<span><b>sheet</b> <code>${esc(d.sheet)}</code></span>`);
+          if (!parts.length) return;
+          box.innerHTML = parts.join(' &nbsp;·&nbsp; ');
+          box.style.display = 'block';
+        })
+        .catch(_ => {});
+    }
+
+    // Community notes: cross-board annotations for this refdes, surfaced
+    // inside the popover. Quiet on miss (most refdes won't have notes).
+    if (refdesForJump) {
+      fetch(`/api/refdes/${encodeURIComponent(refdesForJump)}/notes?limit=3`)
+        .then(r => r.ok ? r.json() : null)
+        .then(d => {
+          if (!d || !d.notes || !d.notes.length || !pop.isConnected) return;
+          const titleEl = pop.querySelector('.dchip-pop-title');
+          if (!titleEl) return;
+          const html = d.notes.map(n => {
+            const author = n.author_name ? esc(n.author_name) : 'anon';
+            const snippet = esc((n.body || '').slice(0, 120));
+            return `<div class="dchip-note"><b>${author}</b> on ${esc(n.board)}: ${snippet}</div>`;
+          }).join('');
+          const section = document.createElement('div');
+          section.className = 'dchip-notes';
+          section.innerHTML = `<div class="dchip-notes-label">Community notes (${d.count})</div>${html}`;
+          titleEl.insertAdjacentElement('afterend', section);
+        })
+        .catch(_ => {});
     }
 
     // Async-resolve sch + pdf (use the chip's known sheet if we have one).

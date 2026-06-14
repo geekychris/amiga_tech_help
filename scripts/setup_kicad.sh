@@ -18,6 +18,7 @@ REPOS=(
   "a4000-revB|https://github.com/scratje/a4000.git"
   "a4000-daughterboard|https://github.com/arananet/A4000db.git"
   "bleullama-amigaschematics|https://github.com/BleuLlama/AmigaSchematics.git"
+  "a4091-a4092|https://github.com/A4091/A4092.git"
 )
 
 for spec in "${REPOS[@]}"; do

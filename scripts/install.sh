@@ -88,6 +88,19 @@ else
 fi
 
 # --------------------------------------------------------------------------
+step "amiga.org hardware forum"
+if [[ "${SKIP_AMIGAORG:-1}" == "1" ]]; then
+    echo "SKIP_AMIGAORG=1 (default) — skipping. Set SKIP_AMIGAORG=0 to crawl."
+else
+    if done_if_empty raw/amiga_org; then
+        echo "raw/amiga_org already populated"
+    else
+        python3 -m crawl.amiga_org || echo "(amiga_org crawl failed — keeping going)"
+    fi
+    python3 -m extract.run_amiga_org || echo "(extract.run_amiga_org skipped — no mirror)"
+fi
+
+# --------------------------------------------------------------------------
 step "EAB hardware subforums (Playwright + Anubis)"
 if [[ "${SKIP_EAB:-1}" == "1" ]]; then
     echo "SKIP_EAB=1 (default) — skipping. Set SKIP_EAB=0 to crawl, but be polite."
@@ -126,6 +139,8 @@ step "Build the SQLite knowledge DB + indexes"
 python3 -m api.db                    || true
 python3 -m extract.board_positions   || true
 python3 -m extract.kicad_sheets      || true
+python3 -m extract.bom               || true
+python3 -m extract.kicad_nets        || true
 
 # --------------------------------------------------------------------------
 step "Section embeddings (talks to Ollama)"
@@ -137,6 +152,10 @@ else
     echo "Ollama not reachable at ${OLLAMA_URL:-http://spark.local:11434} — skipping embeddings."
     echo "  (Set OLLAMA_URL in .env and re-run \`docker compose run --rm setup\` later.)"
 fi
+
+# --------------------------------------------------------------------------
+step "sqlite-vec ANN index (optional fast path for /api/semantic)"
+python3 -m api.vec || echo "(sqlite-vec not installed; falling back to Python loop)"
 
 # --------------------------------------------------------------------------
 step "Done"

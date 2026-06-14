@@ -235,6 +235,117 @@ Rules:
 JSON output, no prose, no markdown fences."""
 
 
+def _refdes_in_query(query: str, ceiling: int = 3) -> list[str]:
+    """Pull up to `ceiling` refdes tokens from the user's query text.
+
+    Order matters — earlier ones are likely the symptom focus.
+    """
+    from extract.refdes import REFDES_RE
+    out: list[str] = []
+    for m in REFDES_RE.finditer(query or ""):
+        rd = (m.group(1) + m.group(2)).upper()
+        if rd not in out:
+            out.append(rd)
+        if len(out) >= ceiling:
+            break
+    return out
+
+
+def _load_nets_db() -> dict:
+    """Load processed/nets.json. Empty dict if missing. Test-overridable
+    by monkeypatching this function in api.advise."""
+    import json as _json
+    from pathlib import Path as _P
+    p = _P(__file__).resolve().parent.parent / "processed" / "nets.json"
+    if not p.exists():
+        return {}
+    try:
+        return _json.loads(p.read_text())
+    except Exception:
+        return {}
+
+
+def _load_inventory() -> dict:
+    """Load kicad/_inventory.json. Empty dict if missing."""
+    import json as _json
+    from pathlib import Path as _P
+    p = _P(__file__).resolve().parent.parent / "kicad" / "_inventory.json"
+    if not p.exists():
+        return {}
+    try:
+        return _json.loads(p.read_text())
+    except Exception:
+        return {}
+
+
+def _community_notes_for(refdes_list: list[str], max_per_refdes: int = 3) -> list[str]:
+    """Return human-readable annotation snippets for the refdes the user
+    typed. Cross-board: 'U175 has a note on the A4000 mainboard AND on
+    the daughtercard' both surface.
+    """
+    if not refdes_list:
+        return []
+    try:
+        from . import annotations as anno_mod
+    except Exception:
+        return []
+    out: list[str] = []
+    for rd in refdes_list:
+        try:
+            notes = anno_mod.list_for_refdes_any_board(rd, limit=max_per_refdes)
+        except Exception:
+            continue
+        for n in notes:
+            snippet = (n.get("body") or "").strip().replace("\n", " ")
+            if len(snippet) > 280:
+                snippet = snippet[:277] + "..."
+            board = n.get("board") or "?"
+            out.append(f"  {rd} (on {board}): {snippet}")
+    return out
+
+
+def _net_context_for(model: Optional[str], refdes_list: list[str],
+                     max_nets_per_refdes: int = 4) -> list[str]:
+    """Return human-readable connectivity lines for the given refdes on the
+    inferred model's main board, if we have a net graph for it.
+
+    Format (per line):
+      U400 pin 12 → DRD8 → U175 pin 31, U200 pin 12
+    """
+    if not refdes_list:
+        return []
+    nets_db = _load_nets_db()
+    inv     = _load_inventory()
+    if not nets_db or not inv:
+        return []
+
+    candidate_boards = [b["dir"] for b in inv.get("boards", [])
+                        if (b.get("model") or "").upper() == (model or "").upper()
+                        and b["dir"] in nets_db]
+    if not candidate_boards:
+        return []
+
+    out_lines: list[str] = []
+    for rd in refdes_list:
+        for bd in candidate_boards:
+            entry = nets_db[bd]
+            pad_to_net = entry.get("by_refdes", {}).get(rd)
+            if not pad_to_net:
+                continue
+            for pad, net in list(pad_to_net.items())[:max_nets_per_refdes]:
+                others = [m["refdes"] + " pin " + m["pad"]
+                          for m in entry["nets"].get(net, [])
+                          if m["refdes"] != rd]
+                if others:
+                    sample = ", ".join(others[:5])
+                    extra = f" (+{len(others) - 5} more)" if len(others) > 5 else ""
+                    out_lines.append(f"  {rd} pin {pad} → {net} → {sample}{extra}")
+                else:
+                    out_lines.append(f"  {rd} pin {pad} → {net}")
+            break   # one board's worth of connectivity is enough
+    return out_lines
+
+
 def _build_user_prompt(
     query: str,
     model: Optional[str],
@@ -251,6 +362,25 @@ def _build_user_prompt(
         lines.append(f"Ground-truth refdes for {model or '(no model inferred)'}: {', '.join(sample)}")
     if valid_pdfs:
         lines.append(f"Available schematic PDFs: {', '.join(valid_pdfs)}")
+
+    # If the query names specific refdes AND we have a net graph for the
+    # inferred model, include the connectivity ground truth. This gives
+    # the LLM signal-path context (which other components share each net).
+    refdes_in_q = _refdes_in_query(query)
+    nets = _net_context_for(model, refdes_in_q)
+    if nets:
+        lines.append("")
+        lines.append("Net connectivity (from the KiCad PCB — authoritative):")
+        lines.extend(nets)
+
+    # Community notes: pull any user-attached annotations for the refdes
+    # the user typed. The LLM treats these as anecdotal hints, not ground
+    # truth — they're worded as "Community wisdom" in the prompt.
+    notes = _community_notes_for(refdes_in_q)
+    if notes:
+        lines.append("")
+        lines.append("Community wisdom (user-contributed; treat as hints):")
+        lines.extend(notes)
 
     lines.append("")
     lines.append("Corpus excerpts (each is one section from a repair guide):")
@@ -272,18 +402,27 @@ def advise(
     model_override: Optional[str] = None,
     k_retrieve: int = 6,
     chat_model: Optional[str] = None,
+    # Telemetry the HTTP layer fills in; advise() echoes them into llm_log.
+    user_id: Optional[int] = None,
+    username: Optional[str] = None,
+    ip: Optional[str] = None,
+    page: Optional[str] = None,
 ) -> dict:
+    import time as _time
     own_conn = False
     if conn is None:
         conn = connect()
         own_conn = True
     try:
+        t_start = _time.perf_counter()
         model = (model_override or infer_model(query) or "").upper() or None
         log.info("advise query=%r inferred_model=%s chat_model=%s",
                  query[:120], model, chat_model)
+        t_retr_0 = _time.perf_counter()
         sections = hybrid_retrieve(conn, query, model=model, k=k_retrieve)
-        log.info("retrieved %d sections; top=%s",
-                 len(sections),
+        retrieve_ms = int((_time.perf_counter() - t_retr_0) * 1000)
+        log.info("retrieved %d sections in %d ms; top=%s",
+                 len(sections), retrieve_ms,
                  [(s['id'], round(s['score'], 3), s['heading'][:25]) for s in sections[:3]])
 
         # Ground truth for this model. We always populate `valid_refdes` —
@@ -305,11 +444,37 @@ def advise(
 
         user_prompt = _build_user_prompt(query, model, sections, valid_refdes, valid_pdfs)
 
+        # ---- LLM call ---------------------------------------------------
+        from . import llm_log as _llm_log
+        chosen_model = chat_model or None
+        call: Optional[dict] = None
+        error: Optional[str] = None
         try:
-            resp = chat_json(SYSTEM_PROMPT, user_prompt,
-                             model=chat_model) if chat_model \
+            call = chat_json(SYSTEM_PROMPT, user_prompt,
+                             model=chosen_model) if chosen_model \
                    else chat_json(SYSTEM_PROMPT, user_prompt)
+            resp = call["json"]
         except Exception as e:
+            error = str(e)
+            log.warning("LLM call failed: %s", e)
+            # Record the failure with as much detail as we have.
+            try:
+                _llm_log.record(
+                    user_id=user_id, username=username, ip=ip, page=page,
+                    endpoint="advise", query=query, scope_model=model,
+                    chat_model=chosen_model or "",
+                    embed_model="",  # advise.py uses default from llm.py
+                    system_prompt=SYSTEM_PROMPT, user_prompt=user_prompt,
+                    retrieved_section_ids=[s["id"] for s in sections],
+                    retrieve_ms=retrieve_ms,
+                    llm_ms=0, total_ms=int((_time.perf_counter()-t_start)*1000),
+                    prompt_chars=len(user_prompt), response_chars=0,
+                    prompt_tokens=None, response_tokens=None,
+                    response_summary="", response_full="",
+                    error=error,
+                )
+            except Exception as le:
+                log.warning("llm_log.record (error path) failed: %s", le)
             return {
                 "model": model,
                 "summary": f"LLM error: {e}",
@@ -377,6 +542,36 @@ def advise(
             "score":      round(s["score"], 4),
         } for s in sections]
         resp.setdefault("model", model)
+
+        # ---- write the detailed telemetry row ---------------------------
+        total_ms = int((_time.perf_counter() - t_start) * 1000)
+        try:
+            log_id = _llm_log.record(
+                user_id=user_id, username=username, ip=ip, page=page,
+                endpoint="advise",
+                query=query, scope_model=model,
+                chat_model=call["model"],
+                embed_model="nomic-embed-text",     # advise uses default
+                system_prompt=SYSTEM_PROMPT,
+                user_prompt=user_prompt,
+                retrieved_section_ids=[s["id"] for s in sections],
+                retrieve_ms=retrieve_ms,
+                llm_ms=call["duration_ms"],
+                total_ms=total_ms,
+                prompt_chars=call["prompt_chars"],
+                response_chars=call["response_chars"],
+                prompt_tokens=call["prompt_tokens"],
+                response_tokens=call["response_tokens"],
+                response_summary=(resp.get("summary") or "")[:1000],
+                response_full=call["raw_content"],
+                error=None,
+            )
+        except Exception as le:
+            log.warning("llm_log.record failed: %s", le)
+            log_id = None
+        # Echo the log_id back so the UI can attach feedback votes to it.
+        if log_id is not None:
+            resp["llm_log_id"] = log_id
         return resp
     finally:
         if own_conn:

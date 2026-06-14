@@ -69,6 +69,24 @@
 .srch-title { color:#9df; font-weight:600; font-size:13px; text-decoration:none; }
 .srch-title:hover { text-decoration:underline; }
 .srch-host { color:#666; font-size:10px; }
+
+/* Per-card source pill + matching facet chip colour.
+ * One palette is shared between .srch-source (card) and .srch-facet
+ * (sources row) so clicking either is visually obvious as "the same
+ * thing", and the pills themselves communicate where a hit came from
+ * at a glance. */
+.srch-source {
+  display:inline-block;
+  padding:0 6px; border-radius:99px; font-size:10px;
+  font-family:ui-monospace, Menlo, monospace; cursor:pointer;
+  border:1px solid transparent;
+}
+.srch-source:hover { filter:brightness(1.25); }
+.srch-source-hertell,   .srch-facet.srch-source-hertell   { background:#2a1f3a; color:#cba0ff; border-color:#3a2a55; }
+.srch-source-youtube,   .srch-facet.srch-source-youtube   { background:#3a1f1f; color:#ff9a9a; border-color:#552a2a; }
+.srch-source-eab,       .srch-facet.srch-source-eab       { background:#1f2a3a; color:#88c0ff; border-color:#2a3a55; }
+.srch-source-amigawiki, .srch-facet.srch-source-amigawiki { background:#1f3a2a; color:#88e0a0; border-color:#2a553a; }
+.srch-source-other,     .srch-facet.srch-source-other     { background:#2a2a2a; color:#aaa;    border-color:#3a3a3a; }
 .srch-card-meta {
   display:flex; gap:10px; align-items:baseline; flex-wrap:wrap;
   margin-top:2px; font-size:11px; color:#888;
@@ -203,6 +221,19 @@
   color: #9df; font-family: ui-monospace, Menlo, monospace; font-size: 11px; margin-right: 6px;
 }
 .ask-meta { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin-top:8px; }
+.ask-fb {
+  display:flex; gap:6px; margin-top:6px; padding-top:6px;
+  border-top:1px dashed #2a2a2a;
+}
+.ask-fb-btn {
+  background:#222; color:#999; border:1px solid #333;
+  font-size:11px; padding:2px 8px; border-radius:99px; cursor:pointer;
+}
+.ask-fb-btn:hover { background:#2a2a2a; color:#ddd; }
+.ask-fb-btn.ask-fb-fixed { color:#6f9; border-color:#243; }
+.ask-fb-btn.ask-fb-fixed:hover { background:#243; }
+.ask-fb-thanks { color:#6f9; font-size:11px; }
+.ask-fb-err    { color:#fa8; font-size:11px; }
 button.ask-jump {
   background:#1a2a3a; color:#6cf; border:1px solid #234;
   font-family:ui-monospace,Menlo,monospace; font-size:11px;
@@ -319,6 +350,33 @@ button.ask-sch:hover { background:#3a304b; }
   color: #6cf; font-family: ui-monospace, Menlo, monospace;
   background: #0f1820; padding: 0 4px; border-radius: 3px;
 }
+/* BOM strip — shown at top of the jump-menu when /api/bom returns a hit.
+   Tight horizontal row of "key code" pairs (value, footprint, sheet). */
+.dchip-bom {
+  font-size: 11px; color: #aaa;
+  padding: 4px 10px 8px;
+  border-bottom: 1px solid #222;
+  margin-bottom: 4px;
+  display: flex; gap: 6px; flex-wrap: wrap;
+}
+.dchip-bom b { color: #777; font-weight: 500; margin-right: 2px; }
+.dchip-bom code {
+  color: #9df; font-family: ui-monospace, Menlo, monospace;
+  background: #0f1820; padding: 0 4px; border-radius: 3px;
+  font-size: 10.5px;
+}
+.dchip-notes {
+  background: #181a14;
+  border-bottom: 1px solid #222; margin-bottom: 4px;
+  padding: 6px 10px 8px;
+}
+.dchip-notes-label {
+  color: #cc8; font-size: 10px;
+  text-transform: uppercase; letter-spacing: 0.06em;
+  margin-bottom: 4px;
+}
+.dchip-note { color: #ccd; font-size: 11px; margin-top: 2px; }
+.dchip-note b { color: #fc6; font-weight: 500; }
 .dchip-opt {
   display: flex; align-items: flex-start; gap: 10px;
   width: 100%; text-align: left;

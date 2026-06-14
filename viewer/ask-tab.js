@@ -218,11 +218,22 @@ window.AmigaAsk = (function () {
         const pdfBtn = c.schematic
           ? `<button class="ask-pdf" data-pdf="${esc(c.schematic)}" title="open ${esc(c.schematic)}">📄 ${esc(c.schematic)}</button>`
           : '';
+        // Thumbs / "this fixed it" feedback row. Visible whenever we have
+        // an llm_log_id to attach votes to — i.e. nearly always. Anonymous
+        // users can vote too (keyed by IP server-side).
+        const fb = (data.llm_log_id != null)
+          ? `<div class="ask-fb" data-log-id="${data.llm_log_id}" data-check-idx="${i}">
+               <button class="ask-fb-btn" data-vote="up"    title="helpful">👍</button>
+               <button class="ask-fb-btn" data-vote="down"  title="not helpful">👎</button>
+               <button class="ask-fb-btn ask-fb-fixed" data-vote="fixed" title="this fixed it">✅ fixed it</button>
+             </div>`
+          : '';
         return `<li class="ask-check">
                   <div class="ask-step">${i+1}. ${esc(c.step || '')}</div>
                   ${why}
                   ${citeBlock}
                   <div class="ask-meta">${buttons} ${chipBadge} ${pdfBtn}</div>
+                  ${fb}
                 </li>`;
       }).join('');
 
@@ -292,6 +303,30 @@ window.AmigaAsk = (function () {
           panInCurrentView: onJump,
         });
       }
+
+      // Feedback votes per check. POSTs to /api/advise/feedback; on success
+      // the row collapses into a "thanks" line so the user can see we
+      // captured it. We allow anonymous votes — auth is optional here.
+      out.querySelectorAll('.ask-fb').forEach(row => {
+        const logId = Number(row.dataset.logId);
+        const checkIdx = Number(row.dataset.checkIdx);
+        row.querySelectorAll('button.ask-fb-btn').forEach(b => {
+          b.addEventListener('click', async () => {
+            const vote = b.dataset.vote;
+            try {
+              const r = await fetch('/api/advise/feedback', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ llm_log_id: logId, check_idx: checkIdx, vote }),
+              });
+              if (!r.ok) throw new Error(`HTTP ${r.status}`);
+              row.innerHTML = `<small class="ask-fb-thanks">thanks — recorded as <b>${esc(vote)}</b></small>`;
+            } catch (e) {
+              row.innerHTML += `<small class="ask-fb-err"> failed: ${esc(e.message)}</small>`;
+            }
+          });
+        });
+      });
     }
 
     async function doSchematicJump(refdes, pdfHint, model) {

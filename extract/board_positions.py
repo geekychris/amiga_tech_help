@@ -114,6 +114,13 @@ def main() -> int:
     inv = json.loads((ROOT / "kicad" / "_inventory.json").read_text())
     out: dict[str, dict] = {}
     for board in inv["boards"]:
+        # A board dir may contain several PCBs (e.g. main board + daughter
+        # cards). board_positions.json indexes by board dir alone, so we
+        # keep the PCB with the most refdes — that's the "main" board for
+        # the cross-reference lookup. Sub-PCBs render fine in KiCanvas
+        # (which parses the .kicad_pcb directly) and only lose the refdes
+        # jump-to-position helper.
+        best: tuple[int, dict] | None = None
         for pcb in board.get("pcbs", []):
             pcb_path = ROOT / pcb["path"]
             if not pcb_path.exists():
@@ -125,13 +132,19 @@ def main() -> int:
                 continue
             if not rec["refdes"]:
                 continue
-            out[board["dir"]] = {
+            entry = {
                 "pcb_file":  str(pcb_path.relative_to(ROOT)),
                 "viewbox":   rec["viewbox"],
                 "refdes":    rec["refdes"],
             }
-            print(f"  {board['dir']:<32} {len(rec['refdes']):>4} refdes  "
-                  f"viewbox {rec['viewbox']['w']:.1f}×{rec['viewbox']['h']:.1f} mm")
+            n = len(rec["refdes"])
+            if best is None or n > best[0]:
+                best = (n, entry)
+        if best is not None:
+            out[board["dir"]] = best[1]
+            print(f"  {board['dir']:<32} {best[0]:>4} refdes  "
+                  f"viewbox {best[1]['viewbox']['w']:.1f}×{best[1]['viewbox']['h']:.1f} mm "
+                  f"({Path(best[1]['pcb_file']).name})")
 
     out_path = ROOT / "processed" / "board_positions.json"
     out_path.parent.mkdir(parents=True, exist_ok=True)

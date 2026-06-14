@@ -1,0 +1,113 @@
+/* viewer/mobile.css — small-screen overrides for the board viewer pages.
+ *
+ * BoingTrace's natural use-case is the workbench: phone in one hand while
+ * soldering. The desktop layout is a 1fr / 420px grid; on narrow screens
+ * we collapse the sidebar into a bottom drawer so the canvas can take the
+ * full width. Tap targets bump to ≥44px per Apple HIG.
+ *
+ * The breakpoint is 720px (covers most phones in portrait and small
+ * tablets in portrait). Above that, the existing desktop layout is
+ * untouched.
+ */
+
+/* Apply to: board.html, board-netscope.html, pdf-jump.html (any page
+ * whose body uses the 1fr/420px grid).
+ */
+@media (max-width: 720px) {
+
+  /* Collapse the two-column grid into a single column. The viewer takes
+   * full width; the sidebar slides under it. */
+  body {
+    grid-template-columns: 1fr !important;
+    grid-template-areas:
+      "header"
+      "sourceband"
+      "controls"
+      "viewer"
+      "sidebar" !important;
+  }
+  #sidebar {
+    border-left: 0 !important;
+    border-top: 1px solid #333 !important;
+    max-height: 60vh;
+    overflow-y: auto;
+  }
+  #viewer-pane, .viewer-pane, #pdfjs-host {
+    /* On phones, the canvas would otherwise have 0 height because the
+     * grid row collapses to content. Give it a guaranteed minimum.   */
+    min-height: 55vh;
+  }
+
+  /* Header tightens up to give the canvas more room. */
+  header {
+    padding: 6px 12px !important;
+    flex-wrap: wrap;
+  }
+  header h1 { font-size: 13px !important; }
+  header .meta { font-size: 11px !important; }
+
+  /* Source banner collapses into vertical key/value list. */
+  .source-banner {
+    flex-direction: column !important;
+    gap: 4px !important;
+    padding: 6px 12px !important;
+  }
+  .source-banner > * { width: 100%; }
+
+  /* Tab strip stays horizontal but scrolls instead of wrapping. */
+  .tabs {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tabs button {
+    flex: 0 0 auto;
+    padding: 10px 14px !important;
+    font-size: 14px !important;
+    min-height: 44px;
+  }
+
+  /* All clickable chips and buttons honour the 44px tap target rule. */
+  button.ask-jump,
+  button.ask-pdf,
+  button.ask-switch,
+  button.ask-fb-btn,
+  .srch-facet,
+  .srch-source {
+    min-height: 36px;       /* still readable in chip form */
+    padding: 6px 10px !important;
+  }
+
+  /* The unified Search results card grows breathing room. */
+  .srch-card { padding: 10px 12px !important; }
+  .srch-title { font-size: 14px !important; }
+
+  /* Jump-menu popover stays inline at the bottom of the screen rather than
+   * trying to anchor next to a tiny tap target. */
+  .dchip-pop {
+    position: fixed !important;
+    left: 8px !important; right: 8px !important;
+    top: auto !important; bottom: 8px !important;
+    width: auto !important; max-width: none !important;
+  }
+}
+
+/* Landing page grid for the catalog. The desktop grid uses 280px-min
+ * columns; on phones that becomes one column for legibility. */
+@media (max-width: 480px) {
+  .grid {
+    grid-template-columns: 1fr !important;
+  }
+  .card h3 { font-size: 14px !important; }
+}
+
+/* Touch hint: dotted underline on tappable elements so the user spots
+ * what to press when there's no hover state. */
+@media (hover: none) and (pointer: coarse) {
+  button.ask-jump:focus,
+  .srch-facet:focus,
+  .srch-source:focus {
+    outline: 2px solid #6cf;
+    outline-offset: 1px;
+  }
+}

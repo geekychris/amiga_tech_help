@@ -16,6 +16,8 @@
  *   refdes:U175,U176      OR within the field
  *   chip:Paula            scope to one of the named custom chips
  *   model:A4000           scope to one of the Amiga model codes
+ *   source:hertell        scope to a single corpus source
+ *   source:hertell,eab    OR-list of sources
  *   min:500 / max:5000    bound character count
  *   mode:semantic         switch to cosine/embedding ranking
  *   mode:keyword          (default) FTS5 ranking
@@ -30,7 +32,7 @@ window.AmigaFilter = (function () {
 
   // Recognised structured keys. The values are split on commas at the
   // server boundary (the existing /api/filter supports OR-within-field).
-  const KEYS = new Set(['refdes','chip','model','min','max','sort','mode']);
+  const KEYS = new Set(['refdes','chip','model','source','min','max','sort','mode']);
 
   /** Parse `green screen refdes:U175 chip:Paula model:A4000`
    *   into  { refdes:'U175', chip:'Paula', model:'A4000', q:'green screen' }
@@ -60,6 +62,7 @@ window.AmigaFilter = (function () {
     if (parsed.refdes) parts.push(`refdes <code>${esc(parsed.refdes)}</code>`);
     if (parsed.chip)   parts.push(`chip <code>${esc(parsed.chip)}</code>`);
     if (parsed.model)  parts.push(`model <code>${esc(parsed.model)}</code>`);
+    if (parsed.source) parts.push(`source <code>${esc(parsed.source)}</code>`);
     if (parsed.min || parsed.max) {
       parts.push(`chars ${parsed.min || 0}-${parsed.max || '∞'}`);
     }
@@ -144,6 +147,7 @@ window.AmigaFilter = (function () {
           if (parsed.refdes) u.searchParams.set('refdes',    parsed.refdes);
           if (parsed.chip)   u.searchParams.set('chip',      parsed.chip);
           if (parsed.model)  u.searchParams.set('model',     parsed.model);
+          if (parsed.source) u.searchParams.set('source',    parsed.source);
           if (parsed.min)    u.searchParams.set('min_chars', parsed.min);
           if (parsed.max)    u.searchParams.set('max_chars', parsed.max);
           if (parsed.sort)   u.searchParams.set('sort',      parsed.sort);
@@ -192,6 +196,16 @@ window.AmigaFilter = (function () {
         const sourceHost = (() => {
           try { return new URL(r.source_url).host; } catch (e) { return ''; }
         })();
+        // Server-derived friendly label (hertell/youtube/eab/amigawiki/other).
+        // Falls back to host parse for semantic-mode hits, where the row
+        // comes from /api/semantic which doesn't tag a source.
+        const srcLabel = r.source || (
+          /youtube/.test(sourceHost) ? 'youtube'
+          : /hertell/.test(sourceHost) ? 'hertell'
+          : /eab\.abime/.test(sourceHost) ? 'eab'
+          : /amigawiki/.test(sourceHost) ? 'amigawiki'
+          : 'other'
+        );
         const score = d.semantic ? r.similarity : (r.score ?? 0);
         const snippet = r.snippet ? `<div class="srch-snippet">${r.snippet}</div>` : '';
         return `<div class="srch-card">
@@ -199,6 +213,9 @@ window.AmigaFilter = (function () {
             <a class="srch-title" href="${esc(r.source_url)}" target="_blank">
               ${esc(r.title || '(untitled)')}
             </a>
+            <span class="srch-source srch-source-${esc(srcLabel)}"
+                  title="click to filter to source:${esc(srcLabel)}"
+                  data-source="${esc(srcLabel)}">${esc(srcLabel)}</span>
             <span class="srch-host">${esc(sourceHost)}</span>
           </div>
           <div class="srch-card-meta">
@@ -242,6 +259,18 @@ window.AmigaFilter = (function () {
       if (next) next.addEventListener('click', () => { offset += LIMIT; run(); });
       if (csv)  csv.addEventListener('click', exportCSV);
 
+      // Click a per-card source pill to add `source:LABEL` to the query —
+      // same behaviour as the source facet row above the results.
+      results.querySelectorAll('.srch-source[data-source]').forEach(p => {
+        p.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          addOrExtendFilter('source', p.dataset.source);
+          offset = 0;
+          run();
+        });
+      });
+
       if (window.AmigaJumpMenu) {
         AmigaJumpMenu.bindIn(results, {
           currentBoardDir: opts.currentBoardDir,
@@ -264,38 +293,47 @@ window.AmigaFilter = (function () {
       const block = (label, items, key) => {
         if (!items?.length) return '';
         const pills = items.slice(0, 12).map(it => {
-          const v = it.refdes || it.chip || it.model;
-          return `<button class="srch-facet" data-key="${key}" data-val="${esc(v)}">
+          const v = it.refdes || it.chip || it.model || it.source;
+          // For sources, paint the chip in the same colour as the per-card
+          // source pill so the user reads "this chip filters to that pill".
+          const extra = key === 'source' ? ` srch-source-${esc(v)}` : '';
+          return `<button class="srch-facet${extra}" data-key="${key}" data-val="${esc(v)}">
                     ${esc(v)} <small>${it.n}</small>
                   </button>`;
         }).join('');
         return `<div class="srch-facet-row"><b>${label}</b>${pills}</div>`;
       };
-      facets.innerHTML = block('refdes', f.refdes, 'refdes')
-                       + block('chips',  f.chips,  'chip')
-                       + block('models', f.models, 'model');
+      facets.innerHTML = block('refdes',  f.refdes,  'refdes')
+                       + block('chips',   f.chips,   'chip')
+                       + block('models',  f.models,  'model')
+                       + block('sources', f.sources, 'source');
       facets.querySelectorAll('.srch-facet').forEach(b => {
         b.addEventListener('click', () => {
-          // Insert/extend an inline `key:val` token in the search box.
-          const txt = input.value;
-          const key = b.dataset.key, val = b.dataset.val;
-          // If a `key:...` token already exists, append val to it (comma-list).
-          const rx = new RegExp(`(^|\\s)${key}:([^\\s]+)`);
-          let next;
-          if (rx.test(txt)) {
-            next = txt.replace(rx, (m, lead, vals) => {
-              const set = new Set(vals.split(','));
-              set.add(val);
-              return `${lead}${key}:${[...set].join(',')}`;
-            });
-          } else {
-            next = (txt.trim() + ` ${key}:${val}`).trim();
-          }
-          input.value = next + ' ';
+          addOrExtendFilter(b.dataset.key, b.dataset.val);
           offset = 0;
           run();
         });
       });
+    }
+
+    /** Append `key:val` to the search box, or extend the existing
+     *  `key:a,b,…` token in-place with `val`. Used by both the facet row
+     *  and the per-card source pill so they behave identically.
+     */
+    function addOrExtendFilter(key, val) {
+      const txt = input.value;
+      const rx = new RegExp(`(^|\\s)${key}:([^\\s]+)`);
+      let next;
+      if (rx.test(txt)) {
+        next = txt.replace(rx, (m, lead, vals) => {
+          const set = new Set(vals.split(','));
+          set.add(val);
+          return `${lead}${key}:${[...set].join(',')}`;
+        });
+      } else {
+        next = (txt.trim() + ` ${key}:${val}`).trim();
+      }
+      input.value = next + ' ';
     }
 
     function exportCSV() {

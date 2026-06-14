@@ -51,6 +51,7 @@ KNOWN_FLAGS = [
     ("feature.pdf_jump",   "PDF.js schematic viewer with refdes highlight"),
     ("feature.eab_corpus", "Allow Ask/Search to surface EAB threads"),
     ("feature.youtube_corpus", "Allow Ask/Search to surface YouTube transcripts"),
+    ("feature.amigaorg_corpus","Allow Ask/Search to surface amiga.org threads"),
 ]
 
 

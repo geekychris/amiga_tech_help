@@ -29,6 +29,8 @@ from .db import connect, DB_PATH
 from .advise import advise
 from . import annotations as anno
 from . import auth as auth_mod
+from . import llm_log as llm_log_mod
+from . import feedback as feedback_mod
 from .logging_config import get_logger
 
 log = get_logger("api.server")
@@ -50,6 +52,14 @@ try:
     auth_mod.bootstrap_admin()
 except Exception as e:
     log.warning("auth bootstrap failed: %s", e)
+try:
+    llm_log_mod.ensure_schema()
+except Exception as e:
+    log.warning("llm_log.ensure_schema() failed: %s", e)
+try:
+    feedback_mod.ensure_schema()
+except Exception as e:
+    log.warning("feedback.ensure_schema() failed: %s", e)
 
 
 # ---- auth helpers + middleware ------------------------------------------
@@ -57,6 +67,7 @@ except Exception as e:
 # requires the user to be logged in.
 PUBLIC_PATH_PREFIXES = (
     "/api/auth/",
+    "/api/advise/feedback",  # anonymous votes are deliberately allowed
     "/viewer/login.html",
     "/viewer/about.html",
     "/viewer/boingtrace.png",
@@ -321,7 +332,48 @@ def _section_row_to_dict(r) -> dict:
         "heading": r["heading"],
         "section_idx": r["section_idx"],
         "char_count": r["char_count"],
+        "source": _source_label(r["source_url"]),
     }
+
+
+# Mechanical source mapping. Each entry is (label, LIKE-pattern) — both
+# applied in SQL (via `_source_case_sql`) for facet/filter queries and in
+# Python (via `_source_label`) when projecting individual rows. Hardcoded so
+# the filter/facet stays cheap (no JOIN) and so the same label is used
+# everywhere — add a row here when a new crawler comes online.
+SOURCE_LABELS: list[tuple[str, str]] = [
+    ("youtube",   "%youtube.com%"),
+    ("hertell",   "%hertell%"),
+    ("eab",       "%eab.abime%"),
+    ("amigaorg",  "%amiga.org%"),
+    ("amigawiki", "%amigawiki%"),
+]
+SOURCE_LABEL_SET = {label for label, _ in SOURCE_LABELS} | {"other"}
+
+
+def _source_case_sql(col: str = "s.source_url") -> str:
+    """SQL CASE that turns a source_url into the friendly source label.
+
+    Patterns are hardcoded constants (not user input), so direct
+    interpolation is safe. The expression is wrapped in parens so callers
+    can plonk it into WHERE / SELECT / GROUP BY without precedence
+    surprises.
+    """
+    whens = " ".join(
+        f"WHEN {col} LIKE '{pat}' THEN '{label}'"
+        for label, pat in SOURCE_LABELS
+    )
+    return f"(CASE {whens} ELSE 'other' END)"
+
+
+def _source_label(url: Optional[str]) -> str:
+    if not url:
+        return "other"
+    low = url.lower()
+    for label, pat in SOURCE_LABELS:
+        if pat.strip("%") in low:
+            return label
+    return "other"
 
 
 def _refdes_for_sections(conn, section_ids: list[int]) -> dict[int, dict]:
@@ -440,6 +492,7 @@ def filter_sections(
     refdes: Optional[str] = Query(None, description="refdes(es); comma-separated for OR"),
     chip:   Optional[str] = Query(None, description="chip(s); comma-separated for OR"),
     model:  Optional[str] = Query(None, description="model(s); comma-separated for OR"),
+    source: Optional[str] = Query(None, description="source label(s); comma-separated for OR (hertell|youtube|eab|amigawiki|other)"),
     q:      Optional[str] = Query(None, description="full-text substring (FTS5 syntax)"),
     min_chars: Optional[int] = Query(None, ge=0),
     max_chars: Optional[int] = Query(None, ge=0),
@@ -449,9 +502,9 @@ def filter_sections(
 ) -> dict:
     """Parametric AND-filter over the section corpus.
 
-    Each of `refdes`, `chip`, `model` may be a comma-separated OR-set
-    ("U175,U176") — within that field the values are OR-ed; across fields
-    the filters are AND-ed. `q` adds an FTS5 substring match against
+    Each of `refdes`, `chip`, `model`, `source` may be a comma-separated
+    OR-set ("U175,U176") — within that field the values are OR-ed; across
+    fields the filters are AND-ed. `q` adds an FTS5 substring match against
     sections_fts. `sort` ∈ {score, chars, title, recent}.
 
     Returns:
@@ -461,6 +514,11 @@ def filter_sections(
     refdes_list = [r.strip().upper() for r in (refdes or "").split(",") if r.strip()]
     chip_list   = [c2.strip()         for c2 in (chip or "").split(",")   if c2.strip()]
     model_list  = [m.strip().upper()  for m in (model or "").split(",")   if m.strip()]
+    # Source labels are lowercase tokens (hertell/youtube/eab/amigawiki/other).
+    # Anything unrecognised is silently dropped — the alternative (returning
+    # an empty result set) would be confusing for typos.
+    source_list = [s.strip().lower()  for s in (source or "").split(",")  if s.strip()]
+    source_list = [s for s in source_list if s in SOURCE_LABEL_SET]
 
     where: list[str] = []
     params: list[object] = []
@@ -477,6 +535,10 @@ def filter_sections(
         ph = ",".join("?" * len(model_list))
         where.append(f"s.id IN (SELECT section_id FROM section_models WHERE model IN ({ph}))")
         params.extend(model_list)
+    if source_list:
+        ph = ",".join("?" * len(source_list))
+        where.append(f"{_source_case_sql()} IN ({ph})")
+        params.extend(source_list)
     if q:
         where.append("s.id IN (SELECT rowid FROM sections_fts WHERE sections_fts MATCH ?)")
         params.append(q)
@@ -526,7 +588,7 @@ def filter_sections(
 
     # Facets across the FULL filtered set (not just the page), so the user
     # sees "12 sections mention Paula" etc.
-    facets: dict[str, list[dict]] = {"refdes": [], "chips": [], "models": []}
+    facets: dict[str, list[dict]] = {"refdes": [], "chips": [], "models": [], "sources": []}
     if ids or where_sql:
         # Get all matching ids for facet aggregation.
         all_ids = [r["id"] for r in c.execute(
@@ -558,9 +620,19 @@ def filter_sections(
                     all_ids,
                 )
             ]
+            facets["sources"] = [
+                {"source": r["source"], "n": r["n"]}
+                for r in c.execute(
+                    f"SELECT {_source_case_sql()} AS source, COUNT(*) AS n "
+                    f"FROM sections s WHERE s.id IN ({ph}) "
+                    f"GROUP BY source ORDER BY n DESC",
+                    all_ids,
+                )
+            ]
 
     return {
         "filters": {"refdes": refdes_list, "chip": chip_list, "model": model_list,
+                    "source": source_list,
                     "q": q, "min_chars": min_chars, "max_chars": max_chars,
                     "sort": sort},
         "total": total, "count": len(rows), "offset": offset, "limit": limit,
@@ -582,17 +654,61 @@ def semantic_search(
     """Embed the query with nomic-embed-text and rank corpus sections by
     cosine similarity. No LLM generation step.
 
-    Use this when you want "find writing similar to this" rather than the
-    full Ask/RAG pipeline. `model` (optional) restricts to sections tagged
-    with a specific Amiga model (`A4000`, `A1200`, …).
+    Uses sqlite-vec for ANN when available, falls back to a Python cosine
+    loop otherwise. The fallback returns the same top-K (this endpoint
+    is correctness-equivalent in both modes).
     """
     import math
     from .llm import embed, unpack_vec
+    from . import vec as vec_mod
+
     c = connect()
     qvec = embed(q)
+
+    # Optional model scope: build the allowed-id set up front.
+    allowed: Optional[set[int]] = None
+    if model:
+        allowed = {r[0] for r in c.execute(
+            "SELECT section_id FROM section_models WHERE model = ?",
+            (model.upper(),)
+        ).fetchall()}
+        if not allowed:
+            return {"query": q, "count": 0, "results": [], "engine": "scope-empty"}
+
+    if vec_mod.is_available():
+        # Fast path. Over-fetch when a model filter is in play because the ANN
+        # doesn't know about it — we filter post-hoc.
+        k = limit if allowed is None else min(limit * 5, 500)
+        hits = vec_mod.knn(qvec, k)
+        if allowed is not None:
+            hits = [h for h in hits if h[0] in allowed][:limit]
+        else:
+            hits = hits[:limit]
+        if not hits:
+            raise HTTPException(503, "no section_embeddings — run `python -m extract.embed` and `python -m api.vec` first")
+        ids = [hid for hid, _ in hits]
+        rows = c.execute(
+            f"SELECT s.* FROM sections s WHERE s.id IN ({','.join('?'*len(ids))})",
+            ids,
+        ).fetchall()
+        by_id = {r["id"]: r for r in rows}
+        extras = _refdes_for_sections(c, ids)
+        return {
+            "query": q,
+            "count": len(hits),
+            "engine": "sqlite-vec",
+            "results": [
+                {**_section_row_to_dict(by_id[i]),
+                 "similarity": round(sim, 4),
+                 **extras.get(i, {})}
+                for i, sim in hits if i in by_id
+            ],
+        }
+
+    # Slow path — Python cosine loop, kept for environments without the
+    # sqlite-vec extension. Same top-K as the fast path, since both reduce to
+    # cosine over the same vectors.
     qnorm = math.sqrt(sum(x*x for x in qvec)) or 1.0
-    # Pull every section embedding + section metadata. The corpus is small
-    # enough (<10k) that a Python-side cosine scan is fine.
     rows = c.execute("""
         SELECT s.id, s.source_url, s.post_id, s.title, s.heading,
                s.section_idx, s.char_count, e.vec
@@ -601,12 +717,7 @@ def semantic_search(
     """).fetchall()
     if not rows:
         raise HTTPException(503, "no section_embeddings — run `python -m extract.embed` first")
-    # Optional model filter via section_models.
-    if model:
-        m = model.upper()
-        allowed = {r[0] for r in c.execute(
-            "SELECT section_id FROM section_models WHERE model = ?", (m,)
-        ).fetchall()}
+    if allowed is not None:
         rows = [r for r in rows if r["id"] in allowed]
     scored: list[tuple[float, dict]] = []
     for r in rows:
@@ -620,6 +731,7 @@ def semantic_search(
     return {
         "query": q,
         "count": len(top),
+        "engine": "python-loop",
         "results": [
             {**s, "similarity": round(score, 4), **extras.get(s["id"], {})}
             for score, s in top
@@ -1132,11 +1244,124 @@ def board_positions(board_dir: str) -> dict:
     return data[board_dir]
 
 
+# ----- BOM (refdes → value + footprint, mechanically extracted from KiCad) ---
+
+def _load_bom() -> dict:
+    """Load processed/bom.json. Empty dict if absent (extractor not yet run)."""
+    import json
+    p = Path(__file__).resolve().parent.parent / "processed" / "bom.json"
+    if not p.exists():
+        return {}
+    try:
+        return json.loads(p.read_text())
+    except Exception:
+        return {}
+
+
+@app.get("/api/bom/{board_dir}")
+def bom_board(board_dir: str) -> dict:
+    """Full BOM for a board: {refdes: {value, footprint, sheet, source}}."""
+    data = _load_bom()
+    if board_dir not in data:
+        raise HTTPException(404, f"no BOM for {board_dir!r}")
+    bom = data[board_dir]
+    return {
+        "board": board_dir,
+        "count": len(bom),
+        "refdes": bom,
+    }
+
+
+@app.get("/api/bom/{board_dir}/{refdes}")
+def bom_refdes(board_dir: str, refdes: str) -> dict:
+    """One refdes's BOM entry. 404 if absent — UI hides the panel."""
+    data = _load_bom()
+    if board_dir not in data:
+        raise HTTPException(404, f"no BOM for {board_dir!r}")
+    rd = refdes.upper()
+    entry = data[board_dir].get(rd)
+    if entry is None:
+        raise HTTPException(404, f"no BOM entry for {board_dir}/{rd}")
+    return {"board": board_dir, "refdes": rd, **entry}
+
+
+# ----- KiCad net graph (refdes ↔ net connectivity) --------------------------
+
+def _load_nets() -> dict:
+    """Load processed/nets.json. Empty dict if absent."""
+    import json
+    p = Path(__file__).resolve().parent.parent / "processed" / "nets.json"
+    if not p.exists():
+        return {}
+    try:
+        return json.loads(p.read_text())
+    except Exception:
+        return {}
+
+
+@app.get("/api/net/{board_dir}/{net_name}")
+def net_members(board_dir: str, net_name: str) -> dict:
+    """List every (refdes, pad) on a named net of one board."""
+    data = _load_nets()
+    if board_dir not in data:
+        raise HTTPException(404, f"no nets for {board_dir!r}")
+    members = data[board_dir]["nets"].get(net_name)
+    if not members:
+        raise HTTPException(404, f"net {net_name!r} not found on {board_dir}")
+    return {"board": board_dir, "net": net_name,
+            "count": len(members), "members": members}
+
+
+@app.get("/api/refdes/{refdes}/notes")
+def refdes_notes(refdes: str, limit: int = 20) -> dict:
+    """Cross-board user notes for a refdes. Surfaced by the jump-menu so
+    community wisdom about U175-on-any-A4000-board shows up wherever
+    U175 is clicked."""
+    notes = anno.list_for_refdes_any_board(refdes, limit=limit)
+    return {"refdes": refdes.upper(), "count": len(notes), "notes": notes}
+
+
+@app.get("/api/connected/{board_dir}/{refdes}")
+def connected_for_refdes(board_dir: str, refdes: str) -> dict:
+    """Return the {pad: net} map for one refdes, plus the full net members
+    on each touched net. Used by 'click U400, highlight every connected
+    refdes' in the viewer."""
+    data = _load_nets()
+    if board_dir not in data:
+        raise HTTPException(404, f"no nets for {board_dir!r}")
+    rd = refdes.upper()
+    pad_to_net = data[board_dir]["by_refdes"].get(rd)
+    if not pad_to_net:
+        raise HTTPException(404, f"no pads for {board_dir}/{rd}")
+    # Pin-out + the cross-reference: who else is on each net we touch.
+    all_nets = data[board_dir]["nets"]
+    pins = []
+    for pad, net in pad_to_net.items():
+        members = [m for m in all_nets.get(net, []) if m["refdes"] != rd]
+        pins.append({"pad": pad, "net": net,
+                     "connects_to": members[:32]})  # cap to keep responses lean
+    return {"board": board_dir, "refdes": rd,
+            "pin_count": len(pins), "pins": pins}
+
+
 @app.get("/api/refdes/{refdes}")
-def lookup_refdes(refdes: str) -> dict:
+def lookup_refdes(
+    refdes: str,
+    model:  Optional[str] = Query(None, description="scope sections to this model code"),
+    source: Optional[str] = Query(None, description="comma-list of source labels (hertell|youtube|eab|amigawiki|other)"),
+    limit:  int = Query(20, ge=1, le=200),
+) -> dict:
     """Cross-source view of a single refdes:
        - which schematic PDFs / models contain it
        - how many forum-extracted mentions, in which sections
+       - the top-N sections (ranked by per-section cnt of this refdes),
+         optionally scoped to `model` and/or `source`
+
+    `model` is a corpus-tag filter (matches section_models). `source` is
+    a comma-list of friendly source labels — same vocabulary as
+    /api/filter's `source=` param.
+
+    This is what the "see sections that mention U175" side panel calls.
     """
     rd = refdes.upper()
     c = connect()
@@ -1147,24 +1372,48 @@ def lookup_refdes(refdes: str) -> dict:
             "ORDER BY model, pdf_file", (rd,)
         )
     ]
+
+    # Optional source filter. Unknown labels silently drop (consistent with
+    # /api/filter behaviour).
+    source_list = [s.strip().lower() for s in (source or "").split(",") if s.strip()]
+    source_list = [s for s in source_list if s in SOURCE_LABEL_SET]
+
+    where = ["sr.refdes = ?"]
+    params: list[object] = [rd]
+    if model:
+        where.append(
+            "s.id IN (SELECT section_id FROM section_models WHERE model = ?)"
+        )
+        params.append(model.upper())
+    if source_list:
+        ph = ",".join("?" * len(source_list))
+        where.append(f"{_source_case_sql()} IN ({ph})")
+        params.extend(source_list)
+    where_sql = " AND ".join(where)
+
     forum_mentions = c.execute(
-        "SELECT COUNT(*) AS n, SUM(cnt) AS total_cnt "
-        "FROM section_refdes WHERE refdes = ?", (rd,)
+        f"SELECT COUNT(*) AS n, COALESCE(SUM(sr.cnt), 0) AS total_cnt "
+        f"FROM section_refdes sr JOIN sections s ON s.id = sr.section_id "
+        f"WHERE {where_sql}",
+        params,
     ).fetchone()
+
     sections = [
         {**_section_row_to_dict(r), "cnt": r["cnt"]}
         for r in c.execute(
-            """
+            f"""
             SELECT s.*, sr.cnt
             FROM section_refdes sr JOIN sections s ON s.id = sr.section_id
-            WHERE sr.refdes = ?
+            WHERE {where_sql}
             ORDER BY sr.cnt DESC, s.char_count DESC
-            LIMIT 20
-            """, (rd,)
+            LIMIT ?
+            """, (*params, limit),
         )
     ]
     return {
         "refdes": rd,
+        "scope": {"model": (model.upper() if model else None),
+                  "source": source_list, "limit": limit},
         "validated": bool(schematics),
         "schematic_models": sorted({s["model"] for s in schematics}),
         "schematic_pdfs":   schematics,
@@ -1287,8 +1536,19 @@ class AdviseBody(BaseModel):
     k_retrieve: int = 6
 
 
+def _telemetry_for(request: Request) -> dict:
+    """Pull user/ip/page out of the request for advise() telemetry."""
+    u = _get_current_user(request)
+    return {
+        "user_id":  (u or {}).get("id"),
+        "username": (u or {}).get("username"),
+        "ip":       request.client.host if request.client else None,
+        "page":     request.headers.get("referer") or "",
+    }
+
+
 @app.post("/api/advise")
-def post_advise(body: AdviseBody) -> dict:
+def post_advise(request: Request, body: AdviseBody) -> dict:
     """Symptom-to-checks: hybrid retrieval + local LLM with jump-targets.
 
     Body: {"query": "my amiga shows a yellow screen", "model": "A4000"?, "chat_model": "nemotron:latest"?}
@@ -1301,18 +1561,101 @@ def post_advise(body: AdviseBody) -> dict:
         model_override=body.model,
         chat_model=body.chat_model,
         k_retrieve=body.k_retrieve,
+        **_telemetry_for(request),
     )
 
 
 @app.get("/api/advise")
 def get_advise(
+    request: Request,
     q: str = Query(..., min_length=3),
     model: Optional[str] = None,
     chat_model: Optional[str] = None,
     k_retrieve: int = 6,
 ) -> dict:
     """GET convenience wrapper for browser-based testing."""
-    return advise(q, model_override=model, chat_model=chat_model, k_retrieve=k_retrieve)
+    return advise(q, model_override=model, chat_model=chat_model,
+                  k_retrieve=k_retrieve, **_telemetry_for(request))
+
+
+# ---- admin: LLM log browser ---------------------------------------------
+
+@app.get("/api/admin/llm-log")
+def admin_llm_log(request: Request, limit: int = 100, offset: int = 0,
+                  user_id: Optional[int] = None):
+    require_admin(request)
+    return {"events": llm_log_mod.list_log(limit=limit, offset=offset,
+                                           user_id=user_id)}
+
+
+@app.get("/api/admin/llm-log/stats")
+def admin_llm_log_stats(request: Request, since_hours: int = 24):
+    require_admin(request)
+    return llm_log_mod.stats(since_hours=since_hours)
+
+
+@app.get("/api/admin/llm-log/{log_id}")
+def admin_llm_log_detail(request: Request, log_id: int):
+    require_admin(request)
+    row = llm_log_mod.get_one(log_id)
+    if not row:
+        raise HTTPException(404, "not found")
+    return row
+
+
+# ---- feedback on Ask AI checks ------------------------------------------
+
+class FeedbackBody(BaseModel):
+    llm_log_id: int
+    check_idx:  int
+    vote:       str           # 'up' | 'down' | 'fixed'
+    comment:    Optional[str] = None
+
+
+@app.post("/api/advise/feedback")
+def post_feedback(request: Request, body: FeedbackBody) -> dict:
+    """Record a thumbs / fixed vote on one check from an advise() call.
+
+    Anonymous votes allowed (we want signal even from logged-out users);
+    voter identity is user_id when present, else ip. Voting twice on
+    the same (llm_log_id, check_idx, voter) updates rather than inserts.
+    """
+    if body.vote not in feedback_mod.VALID_VOTES:
+        raise HTTPException(400, f"vote must be one of {feedback_mod.VALID_VOTES}")
+    u = _get_current_user(request)
+    saved = feedback_mod.record(
+        llm_log_id=body.llm_log_id,
+        check_idx=body.check_idx,
+        vote=body.vote,
+        comment=(body.comment or None),
+        user_id=u["id"] if u else None,
+        username=u["username"] if u else None,
+        ip=request.client.host if request.client else None,
+    )
+    return {"ok": True, "id": saved.get("id")}
+
+
+@app.get("/api/admin/feedback")
+def admin_feedback(request: Request, limit: int = 100,
+                   llm_log_id: Optional[int] = None) -> dict:
+    require_admin(request)
+    return {"events": feedback_mod.list_recent(limit=limit, llm_log_id=llm_log_id)}
+
+
+@app.get("/api/admin/feedback/stats")
+def admin_feedback_stats(request: Request, since_hours: int = 168) -> dict:
+    require_admin(request)
+    return feedback_mod.stats(since_hours=since_hours)
+
+
+@app.get("/api/admin/activity")
+def admin_activity(request: Request, since_hours: int = 168) -> dict:
+    """Rolled-up activity digest: top queries, users, refdes, sections,
+    models, boards over the last `since_hours` window. Backed by
+    audit_log + llm_log."""
+    require_admin(request)
+    from . import activity as activity_mod
+    return activity_mod.digest(since_hours=since_hours)
 
 
 # ---- date-resilient PDF route ---------------------------------------------

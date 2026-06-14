@@ -100,6 +100,7 @@ BOARD_META = {
     "a4000-acill":                {"model": "A4000",  "label": "A4000 Rev B Replica",       "origin": "Acill (recreation)"},
     "a4000-daughterboard":        {"model": "A4000",  "label": "A4000 Daughterboard",       "origin": "arananet (gerbers only)"},
     "bleullama-amigaschematics":  {"model": "various","label": "Amiga peripheral schematics","origin": "BleuLlama (keyboards, controllers)"},
+    "a4091-a4092":                {"model": "A4091",  "label": "A4092 — modern A4091 SCSI", "origin": "A4091 org (Zorro III SCSI, NCR 53C710 + XC95144XL CPLD)"},
 }
 
 

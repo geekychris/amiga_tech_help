@@ -53,11 +53,25 @@ def chat_json(
     temperature: float = 0.1,
     timeout: int = 180,
 ) -> dict:
-    """Send a chat request that the model is expected to answer as JSON.
+    """Send a chat request expected to come back as JSON.
 
-    Returns the parsed JSON (or raises). We use Ollama's `format=json` to make
-    the model adhere to JSON output, plus a clear instruction in the system
-    prompt about the schema.
+    Returns a dict:
+      {
+        "json":             <parsed model output>,
+        "raw_content":      <raw string content for logging>,
+        "model":            <model id used>,
+        "url":              <ollama endpoint>,
+        "duration_ms":      <wall-clock>,
+        "prompt_chars":     <chars sent in user-role content>,
+        "response_chars":   <chars returned>,
+        "prompt_tokens":    <from ollama's prompt_eval_count, may be None>,
+        "response_tokens":  <from ollama's eval_count, may be None>,
+        "load_ms":          <model load time reported by ollama>,
+        "eval_ms":          <token generation time>,
+        "prompt_eval_ms":   <prompt processing time>,
+      }
+    Raises RuntimeError / urllib exceptions on failure (callers can log the
+    failure with the same telemetry shape).
     """
     body = json.dumps({
         "model": model,
@@ -79,7 +93,6 @@ def chat_json(
         with urllib.request.urlopen(req, timeout=timeout) as r:
             data = json.loads(r.read())
     except urllib.error.HTTPError as e:
-        # Ollama 404 means the model isn't pulled on that host.
         if e.code == 404:
             log.warning("chat_json 404: model %r not pulled on %s", model, OLLAMA_URL)
             raise RuntimeError(
@@ -92,22 +105,38 @@ def chat_json(
     except urllib.error.URLError as e:
         log.error("chat_json failed: %s (url=%s model=%s)", e, OLLAMA_URL, model)
         raise
-    dt_ms = (time.perf_counter() - t0) * 1000
+    dt_ms = int((time.perf_counter() - t0) * 1000)
     content = data.get("message", {}).get("content") or ""
-    log.info("chat_json done model=%s response_chars=%d (%.0f ms)",
-             model, len(content), dt_ms)
+    log.info("chat_json done model=%s response_chars=%d (%.0f ms) prompt_tokens=%s eval_tokens=%s",
+             model, len(content), dt_ms,
+             data.get("prompt_eval_count"), data.get("eval_count"))
+    parsed = None
     try:
-        return json.loads(content)
-    except json.JSONDecodeError as e:
-        # Sometimes the model wraps JSON in prose; salvage the first {...} block.
+        parsed = json.loads(content)
+    except json.JSONDecodeError:
         first = content.find("{")
         last  = content.rfind("}")
         if first >= 0 and last > first:
-            try:
-                return json.loads(content[first:last + 1])
-            except json.JSONDecodeError:
-                pass
-        raise RuntimeError(f"LLM returned non-JSON: {content[:300]}") from e
+            try: parsed = json.loads(content[first:last + 1])
+            except json.JSONDecodeError: pass
+    out = {
+        "json":            parsed,
+        "raw_content":     content,
+        "model":           model,
+        "url":             OLLAMA_URL,
+        "duration_ms":     dt_ms,
+        "prompt_chars":    len(user),
+        "response_chars":  len(content),
+        "prompt_tokens":   data.get("prompt_eval_count"),
+        "response_tokens": data.get("eval_count"),
+        # Ollama reports nanoseconds for these — convert to ms.
+        "load_ms":         (data.get("load_duration") or 0) // 1_000_000,
+        "eval_ms":         (data.get("eval_duration") or 0) // 1_000_000,
+        "prompt_eval_ms":  (data.get("prompt_eval_duration") or 0) // 1_000_000,
+    }
+    if parsed is None:
+        raise RuntimeError(f"LLM returned non-JSON: {content[:300]}")
+    return out
 
 
 def pack_vec(vec: list[float]) -> bytes:

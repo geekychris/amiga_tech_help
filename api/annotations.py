@@ -70,6 +70,22 @@ def counts_by_refdes(board: str) -> dict[str, int]:
     return out
 
 
+def list_for_refdes_any_board(refdes: str, limit: int = 20) -> list[dict]:
+    """Cross-board lookup: every note ever written about this refdes.
+
+    Used by the jump-menu so the same refdes on the A4000 main board and
+    on a peripheral both surface their notes when clicked.
+    """
+    conn = connect()
+    rows = conn.execute(
+        "SELECT id, board, refdes, body, author_name, created_at, updated_at "
+        "FROM annotations WHERE refdes = ? "
+        "ORDER BY created_at DESC LIMIT ?",
+        (refdes.upper(), limit),
+    )
+    return [dict(r) for r in rows]
+
+
 def create(board: str, refdes: str, body: str,
            author_name: Optional[str] = None,
            client_token: Optional[str] = None) -> dict:

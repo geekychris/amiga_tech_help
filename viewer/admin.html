@@ -86,7 +86,37 @@
   .err { background:#2a1a1a; color:#faa; border: 1px solid #4a2a2a;
     padding: 6px 10px; border-radius: 4px; font-size: 12px; margin-top: 10px; display: none; }
   .ok { color: #9f9; font-size: 12px; margin-left: 10px; }
+
+  /* LLM log detail panel */
+  .llm-detail {
+    margin-top: 16px; background: #15171c;
+    border: 1px solid #233; border-radius: 8px; padding: 14px 16px;
+  }
+  .llm-detail h3 { margin-top: 0; font-size: 13px; color: #cdd; }
+  .llm-detail .kv {
+    display: grid; grid-template-columns: 140px 1fr; gap: 6px 14px;
+    font-size: 12px; margin-bottom: 10px;
+  }
+  .llm-detail .kv b { color: #888; font-weight: 500; }
+  .llm-detail .kv code {
+    color: #9df; background: #0f1820; padding: 1px 6px; border-radius: 3px;
+    font-family: ui-monospace, Menlo, monospace; font-size: 11.5px;
+  }
+  .llm-detail pre {
+    background: #0f1217; border: 1px solid #1d2129;
+    padding: 10px 12px; border-radius: 4px;
+    font: 11.5px/1.5 ui-monospace, Menlo, monospace;
+    color: #cde; white-space: pre-wrap; word-break: break-word;
+    max-height: 320px; overflow-y: auto; margin: 6px 0 14px;
+  }
+  .llm-detail h4 {
+    font-size: 11px; color: #999; text-transform: uppercase;
+    letter-spacing: 0.06em; margin: 14px 0 4px;
+  }
+  .llm-row-clickable { cursor: pointer; }
+  .llm-row-clickable:hover td { background: #1c1d22; }
 </style>
+<link rel="stylesheet" href="./mobile.css">
 </head>
 <body>
 
@@ -99,6 +129,7 @@
   <a href="#" data-tab="users" class="active">Users</a>
   <a href="#" data-tab="flags">Features</a>
   <a href="#" data-tab="audit">Audit log</a>
+  <a href="#" data-tab="llm">LLM log</a>
   <span style="margin-left:auto;font-size:12px;color:#888;">
     Logged in as <b id="admin-me" style="color:#cdd;"></b>
   </span>
@@ -151,6 +182,36 @@
       Disabled features hide their tab in the UI <i>and</i> 403 at the API.
     </p>
     <div id="flag-list"></div>
+  </section>
+
+  <!-- LLM log -->
+  <section id="tab-llm">
+    <h2>LLM call log <small style="color:#666;font-weight:400;">most recent first · click a row for full prompt + response</small></h2>
+    <div class="audit-q">
+      <label>limit
+        <select id="llm-limit">
+          <option>20</option><option selected>50</option><option>200</option>
+        </select>
+      </label>
+      <label>user
+        <select id="llm-user"><option value="">all</option></select>
+      </label>
+      <button class="act" id="llm-refresh">Refresh</button>
+      <span style="flex:1;"></span>
+      <span style="font-size:11px;color:#888;" id="llm-stats"></span>
+    </div>
+    <table id="llm-table">
+      <thead>
+        <tr>
+          <th>When</th><th>User</th><th>Model</th><th>Scope</th><th>Query</th>
+          <th title="prompt / response tokens">tokens</th>
+          <th title="retrieval / LLM / total ms">ms (r/l/t)</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+    <div id="llm-detail" class="llm-detail" style="display:none;"></div>
   </section>
 
   <!-- Audit -->
@@ -331,6 +392,103 @@
   document.getElementById('audit-limit').addEventListener('change', refreshAudit);
   document.getElementById('audit-user').addEventListener('change', refreshAudit);
   refreshAudit();
+
+  // ---- LLM log ----
+  async function refreshLlmLog() {
+    const limit = document.getElementById('llm-limit').value;
+    const uid   = document.getElementById('llm-user').value;
+    const u = new URL('/api/admin/llm-log', location.origin);
+    u.searchParams.set('limit', limit);
+    if (uid) u.searchParams.set('user_id', uid);
+    const r = await fetch(u);
+    const d = await r.json();
+    const tbody = document.querySelector('#llm-table tbody');
+    tbody.innerHTML = d.events.map(e => {
+      const tok = `${e.prompt_tokens ?? '?'}/${e.response_tokens ?? '?'}`;
+      const ms  = `${e.retrieve_ms ?? '?'} / ${e.llm_ms ?? '?'} / ${e.total_ms ?? '?'}`;
+      const status = e.error
+        ? `<span class="pill red">error</span>`
+        : `<span class="pill green">ok</span>`;
+      return `<tr class="llm-row-clickable" data-id="${e.id}">
+        <td><small>${tsLabel(e.ts)}</small></td>
+        <td>${e.username ? `<code>${esc(e.username)}</code>` : '<span style="color:#666;">anon</span>'}</td>
+        <td><code>${esc(e.chat_model || '')}</code></td>
+        <td>${esc(e.scope_model || '')}</td>
+        <td><small>${esc((e.query || '').slice(0, 80))}</small></td>
+        <td><small>${esc(tok)}</small></td>
+        <td><small>${esc(ms)}</small></td>
+        <td>${status}</td>
+      </tr>`;
+    }).join('');
+    document.querySelectorAll('.llm-row-clickable').forEach(tr =>
+      tr.addEventListener('click', () => showLlmDetail(tr.dataset.id)));
+    refreshLlmStats();
+  }
+
+  async function refreshLlmStats() {
+    try {
+      const r = await fetch('/api/admin/llm-log/stats?since_hours=24');
+      const s = await r.json();
+      const parts = [];
+      let total = 0, totMs = 0, promTok = 0, respTok = 0;
+      for (const m of s.by_model || []) {
+        total += m.n; totMs += m.total_ms_sum || 0;
+        promTok += m.prompt_tok || 0; respTok += m.resp_tok || 0;
+        parts.push(`${esc(m.chat_model || '?')}: ${m.n}`);
+      }
+      const errs = s.errors || 0;
+      document.getElementById('llm-stats').innerHTML =
+        `last 24h: <b style="color:#cdd;">${total}</b> call${total!==1?'s':''}, ` +
+        `${parts.join(' · ') || '—'}` +
+        ` · ${Math.round(promTok/1000)}k prompt tok, ${Math.round(respTok/1000)}k resp tok` +
+        ` · avg ${total?Math.round(totMs/total):0} ms` +
+        (errs?` · <span style="color:#fa8;">${errs} error${errs!==1?'s':''}</span>`:'');
+    } catch (e) { /* leave blank */ }
+  }
+
+  async function showLlmDetail(id) {
+    const r = await fetch(`/api/admin/llm-log/${id}`);
+    const e = await r.json();
+    const panel = document.getElementById('llm-detail');
+    panel.style.display = 'block';
+    panel.innerHTML = `
+      <h3>LLM call #${e.id} <small style="color:#888;font-weight:400;">${tsLabel(e.ts)} · ${esc(e.endpoint)}</small></h3>
+      <div class="kv">
+        <b>User</b><span>${e.username ? `<code>${esc(e.username)}</code>` : '<span style="color:#666;">anon</span>'} <span style="color:#888;">${esc(e.ip||'')}</span></span>
+        <b>Page</b><span><small>${esc(e.page||'')}</small></span>
+        <b>Chat model</b><span><code>${esc(e.chat_model||'')}</code></span>
+        <b>Embed model</b><span><code>${esc(e.embed_model||'')}</code></span>
+        <b>Scope</b><span><code>${esc(e.scope_model||'(none)')}</code></span>
+        <b>Tokens</b><span>prompt <b>${e.prompt_tokens ?? '?'}</b> · response <b>${e.response_tokens ?? '?'}</b></span>
+        <b>Chars</b><span>prompt ${e.prompt_chars ?? '?'} · response ${e.response_chars ?? '?'}</span>
+        <b>Timing</b><span>retrieval ${e.retrieve_ms ?? '?'} ms · LLM ${e.llm_ms ?? '?'} ms · total <b>${e.total_ms ?? '?'} ms</b></span>
+        <b>Sections fed in</b><span>${(e.retrieved_section_ids || []).map(id =>
+          `<a href="/api/section/${id}" target="_blank" style="font-size:11px;color:#6cf;">s${id}</a>`
+        ).join(' ') || '<span style="color:#666;">none</span>'}</span>
+        ${e.error ? `<b>Error</b><span><pre style="color:#fa8;">${esc(e.error)}</pre></span>` : ''}
+      </div>
+      <h4>Query</h4>
+      <pre>${esc(e.query || '')}</pre>
+      <h4>System prompt</h4>
+      <pre>${esc(e.system_prompt || '')}</pre>
+      <h4>User prompt sent to LLM</h4>
+      <pre>${esc(e.user_prompt || '')}</pre>
+      <h4>Raw response from LLM</h4>
+      <pre>${esc(e.response_full || '')}</pre>
+    `;
+    panel.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+  }
+  document.getElementById('llm-refresh').addEventListener('click', refreshLlmLog);
+  document.getElementById('llm-limit').addEventListener('change', refreshLlmLog);
+  // The audit/user select is populated by refreshUsers(); mirror it for llm.
+  const llmUserSel = document.getElementById('llm-user');
+  // Update llm-user dropdown whenever the audit one updates.
+  const auditUserObserver = new MutationObserver(() => {
+    llmUserSel.innerHTML = document.getElementById('audit-user').innerHTML;
+  });
+  auditUserObserver.observe(document.getElementById('audit-user'), { childList: true });
+  llmUserSel.addEventListener('change', refreshLlmLog);
+  refreshLlmLog();
 </script>
 </body>
 </html>
