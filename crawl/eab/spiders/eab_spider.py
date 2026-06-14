@@ -30,6 +30,13 @@ from scrapy.http import Response
 from ..items import ThreadPageItem
 
 
+def _PageMethod(*args, **kwargs):
+    """Lazy import so tests that just exercise the regexes don't need
+    scrapy-playwright on the path."""
+    from scrapy_playwright.page import PageMethod
+    return PageMethod(*args, **kwargs)
+
+
 # Subforum slugs → vBulletin forum ids. Matches the original
 # eab_playwright.py HARDWARE_SUBFORUMS set.
 HARDWARE_SUBFORUMS = {
@@ -59,15 +66,21 @@ def _playwright_request(url: str, *, callback, meta_extras: dict | None = None,
     """A scrapy.Request that routes through scrapy-playwright to solve
     Anubis. We wait for a vBulletin-shaped element to confirm the JS
     challenge cleared before letting Scrapy hand the HTML to the parser.
+
+    `PageMethod` is scrapy-playwright's instance type for orchestrating
+    page actions — older docs show a dict shape that the current code
+    silently drops (with a `expected PageMethod, got dict` warning).
     """
     meta = {
         "playwright": True,
         "playwright_page_methods": [
             # Wait for ANY of the vBulletin markers — Anubis interstitials
             # never contain these.
-            {"method": "wait_for_selector",
-             "args":   ["a[href*='showthread.php'], a[href*='forumdisplay.php']",
-                        {"timeout": 30_000}]},
+            _PageMethod(
+                "wait_for_selector",
+                "a[href*='showthread.php'], a[href*='forumdisplay.php']",
+                timeout=30_000,
+            ),
         ],
     }
     if meta_extras:
@@ -89,7 +102,11 @@ class EabSpider(scrapy.Spider):
     max_pages_per_thread: int = int(os.environ.get("EAB_MAX_PAGES_PER_THREAD", "20"))
     subforums:         dict[str, int] = HARDWARE_SUBFORUMS
 
-    def start_requests(self):
+    async def start(self):
+        """Scrapy 2.13+ entry point. Was `start_requests()` in older
+        versions; the new form must be an async generator so it can
+        interleave cleanly with the asyncio reactor scrapy-playwright
+        depends on."""
         for slug, forum_id in self.subforums.items():
             for page in range(1, self.max_index_pages + 1):
                 url = f"{BASE_URL}/forumdisplay.php?f={forum_id}&order=desc"

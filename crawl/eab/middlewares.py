@@ -9,6 +9,10 @@ update the cookie jar; the rest of the crawl carries on.
 The detector is conservative — Anubis pages are small (<10 KB), contain
 "anubis" and one of a handful of phrases, and do NOT contain vBulletin
 markers (`vbulletin`, `showthread.php`, the `posts` table).
+
+`abort_request` is consumed by scrapy-playwright via the
+PLAYWRIGHT_ABORT_REQUEST setting (a dotted import path, not a lambda
+literal — scrapy_playwright calls load_object on the value).
 """
 from __future__ import annotations
 import logging
@@ -16,7 +20,23 @@ import logging
 from scrapy import Request
 from scrapy.http import Response
 
+
+def _PageMethod(*args, **kwargs):
+    """Lazy import — tests for the detector don't need scrapy-playwright."""
+    from scrapy_playwright.page import PageMethod
+    return PageMethod(*args, **kwargs)
+
 log = logging.getLogger(__name__)
+
+
+def abort_request(request) -> bool:
+    """Return True for requests scrapy-playwright should drop on the floor.
+
+    We're text-mining EAB; images, videos, fonts cost us bandwidth + EAB
+    bandwidth without any value. Always allow document + xhr + script
+    so Anubis's JS can run.
+    """
+    return request.resource_type in {"image", "media", "font"}
 
 
 ANUBIS_MARKERS = (b"anubis", b"making sure you're not a bot",
@@ -33,30 +53,33 @@ def _looks_like_anubis(body: bytes) -> bool:
 
 
 class AnubisRecoveryMiddleware:
-    """Re-route Anubis-interstitial responses through Playwright."""
+    """Downloader middleware. Re-routes Anubis-interstitial responses
+    through Playwright by returning a fresh Request from
+    process_response. Scrapy then re-fetches via the Playwright handler
+    and AnubisRecoveryMiddleware sees the result with the
+    `anubis_recovered` flag set — passes through.
+    """
 
-    def process_spider_input(self, response: Response, spider):
-        if response.meta.get("anubis_recovered"):
-            return None    # already came back through Playwright; trust it
+    def process_response(self, request: Request, response: Response, spider):
+        # Already came back from Playwright? Pass through.
+        if request.meta.get("anubis_recovered"):
+            return response
         if not _looks_like_anubis(response.body):
-            return None
+            return response
         log.warning(
             "Anubis interstitial detected at %s; re-issuing through Playwright",
             response.url)
-        # Tell the scheduler to re-fetch via Playwright.
-        retry_req: Request = response.request.replace(
+        return request.replace(
             dont_filter=True,
-            meta={**response.request.meta,
-                  "playwright":          True,
+            meta={**request.meta,
+                  "playwright":              True,
                   "playwright_page_methods": [
-                      # Wait for vBulletin shell to appear.
-                      {"method": "wait_for_selector",
-                       "args":   ["a[href*='showthread.php']",
-                                  {"timeout": 30_000}]},
+                      _PageMethod(
+                          "wait_for_selector",
+                          "a[href*='showthread.php'], "
+                          "a[href*='forumdisplay.php']",
+                          timeout=30_000,
+                      ),
                   ],
                   "anubis_recovered": True},
         )
-        spider.crawler.engine.crawl(retry_req)
-        # Stop normal item processing — the new request will produce
-        # the real response.
-        raise StopAsyncIteration   # using StopIteration on sync paths

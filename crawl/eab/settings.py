@@ -79,14 +79,15 @@ PLAYWRIGHT_LAUNCH_OPTIONS = {
     "args": ["--disable-blink-features=AutomationControlled"],
 }
 PLAYWRIGHT_DEFAULT_NAVIGATION_TIMEOUT = 60_000
-# Don't fetch images/fonts/media — we're text mining.
-PLAYWRIGHT_ABORT_REQUEST = (
-    "lambda req: req.resource_type in ('image', 'media', 'font')"
-)
+# scrapy_playwright.load_object() the value here; it's a dotted Python
+# path to a callable, NOT a lambda literal.
+PLAYWRIGHT_ABORT_REQUEST = "crawl.eab.middlewares.abort_request"
 
-# Spider middleware to detect Anubis interstitial in non-playwright
-# responses and re-issue through Playwright.
-SPIDER_MIDDLEWARES = {
+# Downloader middleware to detect Anubis interstitial in non-playwright
+# responses and re-issue through Playwright. Priority 100 puts it
+# before the retry middleware (500) so we get one Playwright-fresh
+# response before retry logic kicks in.
+DOWNLOADER_MIDDLEWARES = {
     "crawl.eab.middlewares.AnubisRecoveryMiddleware": 100,
 }
 
