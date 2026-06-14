@@ -126,8 +126,13 @@ def build(
     schematic_refdes_path: processed/schematic_refdes.json (optional).
     """
     _ensure_dir()
-    if db_path.exists():
-        db_path.unlink()
+    # The SCHEMA below `DROP TABLE IF EXISTS` each corpus table and
+    # recreates it — that's idempotent and SAFE for the aux tables
+    # (users, audit_log, llm_log, annotations, feature_flags,
+    # advise_feedback, section_embeddings) which are NOT in SCHEMA and
+    # are created lazily by auth/llm_log/annotations/feedback modules.
+    # Earlier this function unlinked the whole file, which nuked those
+    # aux tables on every rebuild — see CHANGELOG / docs/data-pipeline.md.
     conn = connect(db_path)
     conn.executescript(SCHEMA)
 
