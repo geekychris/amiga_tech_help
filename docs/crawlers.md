@@ -36,37 +36,95 @@ job.
 
 When to re-run: weekly is plenty — Hertell posts maybe once a quarter.
 
-## EAB — `crawl/eab_playwright.py`
+## EAB — `crawl/eab/` (Scrapy + scrapy-playwright)
 
-Playwright-driven Chromium against `https://eab.abime.net`.
+A Scrapy project, not a script. `scrapy crawl eab` runs the spider.
 
 - **Output:**
   - `raw/eab/<DATE>/index.jsonl` (one row per thread)
   - `raw/eab/<DATE>/threads/<thread_id>/page-<N>.html`
-- **Subforums** crawled (see `HARDWARE_SUBFORUMS` in the script):
+  - `raw/eab/.jobdir/` (Scrapy state: scheduler queue + dupes-filter for
+    cross-run resume)
+- **Subforums** crawled (see `HARDWARE_SUBFORUMS` in
+  `crawl/eab/spiders/eab_spider.py`):
   Support / Hardware (`f=34`), Classic Hardware Issues (`f=50`),
   Hardware projects / showroom (`f=16`), Amiga Scene (`f=13`).
-- **Politeness:** `NAV_DELAY_S=2.0` default between fetches. EAB's
-  maintainer asked for slow crawls.
-- **Anubis:** the first fetch hits the JS-PoW interstitial. We wait
-  up to 30 s for a vBulletin-shaped element to appear, then assume
-  the cookie is set and continue.
-- **Env knobs:**
-  | Var | Default | Purpose |
-  |-----|---------|---------|
-  | `EAB_THREADS_PER_FORUM` | 30 | how many threads per subforum to capture |
-  | `EAB_MAX_INDEX_PAGES` | 1 | how many index pages per subforum |
-  | `EAB_MAX_PAGES_PER_THREAD` | 20 | pagination cap per thread |
-  | `EAB_NAV_DELAY_S` | 2.0 | polite delay |
-  | `EAB_OUTPUT_DATE` | today | override the dated dir |
-- **Idempotency:** the script skips threads whose HTML files already
-  exist for the current dated dir. To force a refresh, delete the dir
-  first.
-- **Opt-in:** `SKIP_EAB=1` is the default in `scripts/install.sh`.
-  Set `SKIP_EAB=0` to enable.
 
-When to re-run: monthly — EAB is active. Increase
-`EAB_THREADS_PER_FORUM` and `EAB_MAX_INDEX_PAGES` for a deeper crawl.
+### Anubis strategy
+
+EAB is fronted by Anubis, a JS proof-of-work gate that issues a cookie
+named `techaro.lol-anubis-auth` after the browser solves the challenge.
+Plain HTTP clients receive the interstitial instead of content.
+
+The hybrid in this spider:
+
+1. **First request per subforum** routes through scrapy-playwright. Chromium
+   solves Anubis, the cookie lands in the Scrapy cookie jar.
+2. **Subsequent requests** are vanilla Scrapy HTTP downloads that reuse
+   the cookie — ~30× faster than running Chromium for every fetch.
+3. **`AnubisRecoveryMiddleware`** (in `crawl/eab/middlewares.py`)
+   inspects every response body. If it looks like the Anubis interstitial
+   (cookie expired, the gate rotates roughly every 30 min), the request
+   is re-routed through Playwright to re-solve. The crawl carries on.
+
+### Politeness & throttling
+
+- `DOWNLOAD_DELAY = 2.0` (default) — matches the maintainer's request.
+- `AUTOTHROTTLE_ENABLED = True` — Scrapy auto-tunes the delay up if EAB
+  starts slowing down.
+- `CONCURRENT_REQUESTS_PER_DOMAIN = 4` — modest parallelism, far below
+  what would harm a vBulletin install.
+- `RETRY_TIMES = 3` for 429/5xx/transient.
+- `USER_AGENT` identifies us as `amiga_knowledge-crawler/0.1
+  (chris@hitorro.com; personal research)`.
+
+### Defaults — depth
+
+| Var | Default | Purpose |
+|-----|---------|---------|
+| `EAB_THREADS_PER_FORUM` | **100** | up from 30 — `docs/02-crawl-sources.md` calls for ~1000+ threads |
+| `EAB_MAX_INDEX_PAGES` | **5** | up from 1 |
+| `EAB_MAX_PAGES_PER_THREAD` | 20 | unchanged |
+| `EAB_DOWNLOAD_DELAY` | 2.0 | polite delay floor |
+| `EAB_OUTPUT_DATE` | today | override the dated dir |
+| `EAB_LOG_LEVEL` | INFO | DEBUG when triaging |
+
+Upper bound at defaults: 4 subforums × 5 pages × 100 threads ≈ 2 000
+threads × ~5 pages average = 10 000 page fetches. At 2 s delay + 4
+concurrent that's ~30–45 minutes for a fresh full crawl. With JOBDIR
+resume, subsequent runs only fetch threads not already on disk.
+
+### Resume + idempotency
+
+`JOBDIR=raw/eab/.jobdir/` persists the scheduler queue + dupes-filter
+across runs. Two consequences:
+
+- **Mid-crawl resume**: kill the process and re-run. Pending requests
+  reload, completed ones don't re-fetch.
+- **Cross-run dedup**: weekly re-crawls skip URLs that have already
+  been downloaded into the JOBDIR's request-fingerprint store. To force
+  a full re-crawl, delete `raw/eab/.jobdir/`.
+
+Per-page HTML files also skip if `raw/eab/<DATE>/threads/<id>/page-<N>.html`
+already exists at non-zero size.
+
+### Opt-in
+
+`SKIP_EAB=1` is still the default in `scripts/install.sh`. Set
+`SKIP_EAB=0` to enable. EAB is also gated behind `feature.eab_corpus` so
+the admin can hide it from the live UI without re-crawling.
+
+### When to re-run
+
+Monthly. EAB adds ~50–200 threads per month in hardware-relevant
+forums. With JOBDIR dedupes, the incremental crawl is cheap.
+
+### Deprecated script
+
+`crawl/eab_playwright.deprecated.py` is the old single-process
+Playwright script — left in the tree because the Anubis-recovery
+detector in `crawl/eab/middlewares.py` was informed by it. Don't run
+it; the Scrapy project is the canonical path.
 
 ## YouTube — `crawl/youtube_channel.py`
 

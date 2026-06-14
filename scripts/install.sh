@@ -108,7 +108,11 @@ else
     if done_if_empty raw/eab; then
         echo "raw/eab already populated — re-running run_eab to refresh the index"
     else
-        python3 -m crawl.eab_playwright || echo "(eab_playwright failed — keeping going)"
+        # scrapy-playwright crawler at crawl/eab/ — solves Anubis on the
+        # first request, reuses the techaro.lol-anubis-auth cookie for the
+        # bulk fetches, autothrottle + JOBDIR for resume. See
+        # docs/crawlers.md for the deeper EAB crawl knobs.
+        scrapy crawl eab || echo "(eab scrapy crawl failed — keeping going)"
     fi
     python3 -m extract.run_eab || echo "(run_eab skipped — no EAB mirror)"
 fi

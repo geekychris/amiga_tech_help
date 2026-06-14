@@ -1,4 +1,19 @@
-"""Crawl English Amiga Board hardware subforums via Playwright (gets past Anubis).
+"""DEPRECATED — kept as reference. Use `scrapy crawl eab` (crawl/eab/) instead.
+
+The replacement is a Scrapy project at `crawl/eab/`. It uses
+scrapy-playwright to solve Anubis on the first request, then reuses the
+techaro.lol-anubis-auth cookie through the vanilla Scrapy HTTP downloader
+for ~30× speed on the bulk fetches. Resumable via JOBDIR.
+
+What's in this file is the original Playwright-only script. Left in tree
+because the Anubis-recovery logic in crawl/eab/middlewares.py was
+informed by what worked here.
+
+Original docstring follows.
+
+---
+
+Crawl English Amiga Board hardware subforums via Playwright (gets past Anubis).
 
 EAB at https://eab.abime.net is fronted by Anubis, a JavaScript
 proof-of-work challenge that plain HTTP clients (requests, scrapy) can't

@@ -75,13 +75,20 @@ current board, open KiCanvas, open NetScope, open schematic PDF).
 ### Format
 
 EAB is a vBulletin forum fronted by Anubis, a JavaScript proof-of-work
-challenge. Plain HTTP clients can't get past it; we use Playwright to
-drive a real Chromium. `crawl/eab_playwright.py` walks each subforum in
-`HARDWARE_SUBFORUMS` and writes:
+challenge. Plain HTTP clients can't get past it. We use a Scrapy
+project (`crawl/eab/`) where scrapy-playwright solves Anubis on the
+first request, the `techaro.lol-anubis-auth` cookie is captured in the
+Scrapy cookie jar, and the bulk fetches run through the much-faster
+vanilla Scrapy HTTP downloader. When the cookie expires (~30 min),
+`AnubisRecoveryMiddleware` detects the interstitial in any response
+body and re-routes that request through Playwright to re-solve.
+
+Output layout (unchanged from the previous Playwright-only script, so
+`extract/run_eab.py` doesn't care which crawler ran):
 
 - `raw/eab/<DATE>/threads/<thread_id>/page-<N>.html` — raw vBulletin HTML
 - `raw/eab/<DATE>/index.jsonl` — one row per thread with id, subforum,
-  title, url, n_pages, captured_at
+  title, url, captured_at
 
 ### Ingest
 
