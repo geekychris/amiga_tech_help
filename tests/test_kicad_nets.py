@@ -75,6 +75,36 @@ def test_skips_pseudo_power_refdes():
     assert "#PWR01" not in rec["by_refdes"]
 
 
+# KiCad 6 (≤ 20221018) used (fp_text reference "...") instead of
+# (property "Reference" "..."). amiga2000-rev6.2 is this shape.
+PCB_FRAGMENT_LEGACY_REF = """
+(kicad_pcb (version 20221018)
+  (net 0 "")
+  (net 1 "GND")
+  (net 7 "7MHZ")
+
+  (footprint "Package:DIP-40" locked (layer "F.Cu")
+    (at 100 50)
+    (fp_text reference "U175" (at 0 0) (layer "F.SilkS"))
+    (fp_text value "MC68000" (at 0 0) (layer "F.Fab"))
+    (pad "1" thru_hole circle (at 0 0)
+      (net 7 "7MHZ"))
+    (pad "20" thru_hole circle (at 0 0)
+      (net 1 "GND"))
+  )
+)
+"""
+
+
+def test_legacy_fp_text_reference_form_parses():
+    """KiCad 6 (≤ 2022-10) writes (fp_text reference "U175"...) not the
+    modern (property "Reference" "U175"...). The parser must handle both."""
+    rec = kicad_nets.parse_pcb(PCB_FRAGMENT_LEGACY_REF)
+    assert "U175" in rec["by_refdes"]
+    assert rec["by_refdes"]["U175"] == {"1": "7MHZ", "20": "GND"}
+    assert rec["nets"]["7MHZ"] == [{"refdes": "U175", "pad": "1"}]
+
+
 # ----- HTTP endpoints --------------------------------------------------------
 
 @pytest.fixture

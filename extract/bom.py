@@ -46,6 +46,12 @@ FOOTPRINT_HEADER_RE = re.compile(r"\(footprint\b")
 V6_REF_RE   = re.compile(r'\(property\s+"Reference"\s+"([A-Z][A-Z0-9_+/-]*\d{1,4})"')
 V6_VALUE_RE = re.compile(r'\(property\s+"Value"\s+"([^"]*)"')
 V6_FP_RE    = re.compile(r'\(property\s+"Footprint"\s+"([^"]*)"')
+# KiCad 6 (version ≤ 20221018) used `(fp_text reference "U175" ...)` and
+# `(fp_text value "Paula" ...)` inside .kicad_pcb (fp_text user "${REFERENCE}"
+# is a separate display field — ignore it). We use these as fallbacks
+# when the modern `(property ...)` shape is missing on a footprint.
+LEGACY_REF_RE   = re.compile(r'\(fp_text\s+reference\s+"?([A-Za-z][A-Za-z0-9_+/-]*)"?')
+LEGACY_VALUE_RE = re.compile(r'\(fp_text\s+value\s+"([^"]*)"')
 # In .kicad_pcb files, the footprint identity is the first token of the block:
 #   (footprint "Library:Name" ...)
 PCB_FP_NAME_RE = re.compile(r'\(footprint\s+"([^"]+)"')
@@ -124,19 +130,20 @@ def parse_pcb(text: str) -> dict[str, dict]:
     """Return {refdes: {value, footprint}} from one .kicad_pcb file.
 
     Footprint identity comes from the block header `(footprint "Lib:Name" ...)`;
-    value comes from the (property "Value" ...) inside the block.
+    value comes from `(property "Value" ...)` (KiCad 7+) or `(fp_text value
+    ...)` (KiCad 6). Reference designator likewise.
     """
     out: dict[str, dict] = {}
     for m in FOOTPRINT_HEADER_RE.finditer(text):
         s, e = _balanced_block(text, m.start())
         block = text[s:e]
-        ref = V6_REF_RE.search(block)
+        ref = V6_REF_RE.search(block) or LEGACY_REF_RE.search(block)
         if not ref:
             continue
         rd = ref.group(1).upper()
         if rd.startswith("#"):
             continue
-        val_m = V6_VALUE_RE.search(block)
+        val_m = V6_VALUE_RE.search(block) or LEGACY_VALUE_RE.search(block)
         fp_m  = PCB_FP_NAME_RE.match(block)
         out.setdefault(rd, {
             "value":     (val_m.group(1).strip() if val_m else ""),

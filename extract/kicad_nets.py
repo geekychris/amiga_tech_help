@@ -50,8 +50,13 @@ OUT_PATH  = ROOT / "processed" / "nets.json"
 NET_DEF_RE = re.compile(r'\(net\s+(\d+)\s+"([^"]*)"\s*\)')
 # Footprint block header.
 FOOTPRINT_HEADER_RE = re.compile(r"\(footprint\b")
-# Reference designator inside a footprint block.
-REF_RE   = re.compile(r'\(property\s+"Reference"\s+"([A-Z][A-Z0-9_+/-]*\d{1,4})"')
+# Reference designator inside a footprint block. KiCad 7+ uses `(property
+# "Reference" "U175" ...)`; KiCad 6 (versions ≤ 20221018) uses
+# `(fp_text reference "U175" ...)` instead. We try the modern form first,
+# then fall back. Legacy form allows lowercase prefix (the regex used by
+# extract.board_positions does the same, intentionally permissive).
+REF_RE        = re.compile(r'\(property\s+"Reference"\s+"([A-Z][A-Z0-9_+/-]*\d{1,4})"')
+LEGACY_REF_RE = re.compile(r'\(fp_text\s+reference\s+"?([A-Za-z][A-Za-z0-9_+/-]*)"?')
 # Pad block header: `(pad "12" smd rect ...)`. We capture just the pad name.
 PAD_HEADER_RE = re.compile(r'\(pad\s+"([^"]+)"\s')
 # Pad's net assignment: `(net 210 "DRD8")`. Within a pad block this appears
@@ -83,7 +88,7 @@ def parse_pcb(text: str) -> dict:
     for fm in FOOTPRINT_HEADER_RE.finditer(text):
         f_s, f_e = _balanced_block(text, fm.start())
         block = text[f_s:f_e]
-        ref_m = REF_RE.search(block)
+        ref_m = REF_RE.search(block) or LEGACY_REF_RE.search(block)
         if not ref_m:
             continue
         rd = ref_m.group(1).upper()

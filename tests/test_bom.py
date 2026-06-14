@@ -147,6 +147,35 @@ def test_parses_pcb_footprint_block():
     assert out["TP1"]["footprint"] == "TestPoint:TestPoint_Pad_D1.0mm"
 
 
+# KiCad 6 (version ≤ 20221018) stores reference + value as fp_text fields,
+# not as (property ...) blocks. amiga2000-rev6.2 is this shape.
+KICAD_PCB_LEGACY_FP_TEXT = """
+(kicad_pcb (version 20221018)
+  (footprint "Package_DIP:DIP-40" locked (layer "F.Cu")
+    (at 100 50)
+    (fp_text reference "U175" (at 0 0) (layer "F.SilkS"))
+    (fp_text value "MC68000" (at 0 0) (layer "F.Fab"))
+  )
+  (footprint "Resistor_THT:R" locked (layer "F.Cu")
+    (at 200 100)
+    (fp_text reference "R230" (at 0 0) (layer "F.SilkS"))
+    (fp_text value "360" (at 0 0) (layer "F.Fab"))
+  )
+)
+"""
+
+
+def test_parses_kicad6_legacy_fp_text_in_pcb():
+    """KiCad 6 (≤ 2022-10) writes (fp_text reference "...") not (property
+    "Reference" "..."). parse_pcb must fall back."""
+    out = bom.parse_pcb(KICAD_PCB_LEGACY_FP_TEXT)
+    assert set(out) == {"U175", "R230"}
+    assert out["U175"]["value"] == "MC68000"
+    assert out["U175"]["footprint"] == "Package_DIP:DIP-40"
+    assert out["R230"]["value"] == "360"
+    assert out["R230"]["footprint"] == "Resistor_THT:R"
+
+
 # ----- Merge semantics -------------------------------------------------------
 
 def test_merge_schematic_first_pcb_fills_footprint():
