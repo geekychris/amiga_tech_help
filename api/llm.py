@@ -11,6 +11,7 @@ import struct
 import time
 import urllib.error
 import urllib.request
+from typing import Optional
 
 from .logging_config import get_logger
 
@@ -19,8 +20,16 @@ log = get_logger("api.llm")
 OLLAMA_URL    = os.environ.get("OLLAMA_URL",    "http://127.0.0.1:11434")
 EMBED_MODEL   = os.environ.get("EMBED_MODEL",   "nomic-embed-text")
 CHAT_MODEL    = os.environ.get("CHAT_MODEL",    "llama3.2:latest")
-log.info("LLM client configured: OLLAMA_URL=%s  EMBED_MODEL=%s  CHAT_MODEL=%s",
-         OLLAMA_URL, EMBED_MODEL, CHAT_MODEL)
+# Per-request timeouts. Defaults are generous because the prod Ollama
+# (spark.local) is GPU-contended with the user's own llama-server holding
+# a 1M-context model — individual chat calls can take several minutes
+# under load. Override via env if you're running a dedicated Ollama on
+# loopback.
+EMBED_TIMEOUT_S = int(os.environ.get("OLLAMA_EMBED_TIMEOUT_S", "180"))
+CHAT_TIMEOUT_S  = int(os.environ.get("OLLAMA_CHAT_TIMEOUT_S",  "600"))
+log.info("LLM client configured: OLLAMA_URL=%s  EMBED_MODEL=%s  CHAT_MODEL=%s  "
+         "embed_timeout=%ds  chat_timeout=%ds",
+         OLLAMA_URL, EMBED_MODEL, CHAT_MODEL, EMBED_TIMEOUT_S, CHAT_TIMEOUT_S)
 # llama3.2:3b is fast (a few seconds per call). For higher-quality answers
 # switch to "nemotron:latest" (70B). Tests default to llama3.2 for speed.
 EMBED_DIM     = 768
@@ -34,10 +43,11 @@ def embed(text: str, model: str = EMBED_MODEL) -> list[float]:
         headers={"Content-Type": "application/json"},
     )
     try:
-        with urllib.request.urlopen(req, timeout=120) as r:
+        with urllib.request.urlopen(req, timeout=EMBED_TIMEOUT_S) as r:
             data = json.loads(r.read())
     except urllib.error.URLError as e:
-        log.error("embed failed: %s (url=%s)", e, OLLAMA_URL)
+        log.error("embed failed: %s (url=%s timeout=%ds)",
+                  e, OLLAMA_URL, EMBED_TIMEOUT_S)
         raise
     vec = data.get("embedding")
     if not vec or len(vec) != EMBED_DIM:
@@ -51,7 +61,7 @@ def chat_json(
     user: str,
     model: str = CHAT_MODEL,
     temperature: float = 0.1,
-    timeout: int = 180,
+    timeout: Optional[int] = None,
 ) -> dict:
     """Send a chat request expected to come back as JSON.
 
@@ -88,9 +98,11 @@ def chat_json(
         headers={"Content-Type": "application/json"},
     )
     t0 = time.perf_counter()
-    log.info("chat_json model=%s url=%s prompt_chars=%d", model, OLLAMA_URL, len(user))
+    effective_timeout = timeout if timeout is not None else CHAT_TIMEOUT_S
+    log.info("chat_json model=%s url=%s prompt_chars=%d timeout=%ds",
+             model, OLLAMA_URL, len(user), effective_timeout)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=effective_timeout) as r:
             data = json.loads(r.read())
     except urllib.error.HTTPError as e:
         if e.code == 404:
