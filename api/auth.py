@@ -87,14 +87,68 @@ def _b64(b: bytes) -> str:
     return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 
 
-def make_cookie(user_id: int, expires_at: int) -> str:
+def _b64_decode(s: str) -> bytes:
+    # Base64-urlsafe with padding stripped — restore it.
+    pad = "=" * ((4 - len(s) % 4) % 4)
+    return base64.urlsafe_b64decode(s + pad)
+
+
+def _get_session_secret(user_id: int) -> Optional[bytes]:
+    """Look up the per-user session_secret. Returns None if the user
+    doesn't exist OR is missing a session_secret (which can happen
+    immediately post-migration, before we lazily populate one)."""
+    try:
+        row = connect().execute(
+            "SELECT session_secret FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+    except Exception:
+        # users table may not exist yet on first boot, before ensure_schema().
+        return None
+    if row is None:
+        return None
+    raw = row[0]   # row_factory is sqlite3.Row OR tuple; either way [0] works
+    if not raw:
+        return None
+    try:
+        return _b64_decode(raw)
+    except Exception:
+        return None
+
+
+def make_cookie(user_id: int, expires_at: int,
+                session_secret: Optional[bytes] = None) -> str:
+    """Build a signed session cookie of the form
+    `<user_id>.<expires_at>.<hmac_b64>`.
+
+    The HMAC binds (user_id, expires_at, session_secret), so when the
+    user behind a recycled user_id changes (DB reset → new user with
+    the same primary key), or when the user rotates their password, the
+    session_secret changes and old cookies stop validating. Defends
+    against the 2026-06-14 incident where stefan's old cookie validated
+    as the new owner of user_id=2 after the DB was recreated.
+
+    If `session_secret` isn't supplied, it's looked up by user_id. A
+    user without a session_secret in the DB cannot be issued a cookie
+    (returns "" instead of a forged one — callers should treat that as
+    a refusal to authenticate)."""
+    if session_secret is None:
+        session_secret = _get_session_secret(user_id)
+    if not session_secret:
+        # No secret → can't bind the session safely. Caller mustn't get
+        # a cookie at all.
+        return ""
     payload = f"{user_id}.{expires_at}".encode()
-    sig = hmac.new(secret(), payload, hashlib.sha256).digest()
+    sig = hmac.new(secret() + session_secret, payload, hashlib.sha256).digest()
     return f"{user_id}.{expires_at}.{_b64(sig)}"
 
 
 def parse_cookie(value: Optional[str]) -> Optional[int]:
-    """Verify the signature and return the user_id if valid + unexpired."""
+    """Verify the signature and return the user_id if valid + unexpired.
+
+    The cookie's HMAC is verified against the current per-user
+    session_secret, so any change to a user's secret (password change,
+    explicit revoke, or recycled user_id from a DB reset) invalidates
+    every previously-issued cookie for that id."""
     if not value:
         return None
     try:
@@ -104,10 +158,26 @@ def parse_cookie(value: Optional[str]) -> Optional[int]:
         return None
     if exp < int(time.time()):
         return None
-    expected = make_cookie(uid, exp)
+    sess_secret = _get_session_secret(uid)
+    if not sess_secret:
+        return None
+    expected = make_cookie(uid, exp, session_secret=sess_secret)
+    if not expected:
+        return None
     if not hmac.compare_digest(value, expected):
         return None
     return uid
+
+
+def rotate_session_secret(user_id: int) -> None:
+    """Generate a fresh 32-byte random session_secret for `user_id` and
+    persist it. Invalidates every cookie previously issued to this
+    user."""
+    new_secret = _b64(secrets.token_bytes(32))
+    conn = connect()
+    conn.execute("UPDATE users SET session_secret = ? WHERE id = ?",
+                 (new_secret, user_id))
+    conn.commit()
 
 
 # --------------------------------------------------------------------------
@@ -128,7 +198,11 @@ def ensure_schema() -> None:
         is_active            INTEGER DEFAULT 1,
         created_at           INTEGER NOT NULL,
         created_by           INTEGER,
-        last_seen            INTEGER
+        last_seen            INTEGER,
+        -- Random 32 bytes (base64url) bound into every session cookie's
+        -- HMAC. Rotated on password change / explicit revoke / DB reset.
+        -- See make_cookie() for the security argument.
+        session_secret       TEXT
     );
 
     CREATE TABLE IF NOT EXISTS feature_flags (
@@ -156,6 +230,29 @@ def ensure_schema() -> None:
     CREATE INDEX IF NOT EXISTS idx_audit_user ON audit_log(user_id, ts DESC);
     """)
     conn.commit()
+
+    # Lazy schema migration: older user rows pre-date the `session_secret`
+    # column. ALTER TABLE adds it if missing, then any user without a
+    # value gets a fresh 32-byte secret (which transparently invalidates
+    # every cookie that user might have lingering from before the fix).
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
+    if "session_secret" not in cols:
+        conn.execute("ALTER TABLE users ADD COLUMN session_secret TEXT")
+        conn.commit()
+        log.warning("auth: added users.session_secret column")
+    # Backfill any user with NULL/empty session_secret.
+    missing = [r[0] for r in conn.execute(
+        "SELECT id FROM users WHERE session_secret IS NULL OR session_secret = ''"
+    )]
+    for uid in missing:
+        conn.execute("UPDATE users SET session_secret = ? WHERE id = ?",
+                     (_b64(secrets.token_bytes(32)), uid))
+    if missing:
+        conn.commit()
+        log.warning("auth: backfilled session_secret for %d existing user(s); "
+                    "any previously-issued cookies are now invalid",
+                    len(missing))
+
     # Seed the known feature flags as enabled-by-default if absent.
     now = int(time.time())
     for name, desc in KNOWN_FLAGS:
@@ -174,11 +271,12 @@ def bootstrap_admin() -> None:
         return
     pw = os.environ.get("BOINGTRACE_ADMIN_PASSWORD") or secrets.token_urlsafe(16)
     hashed = bcrypt.hashpw(pw.encode(), bcrypt.gensalt()).decode()
+    sess_secret = _b64(secrets.token_bytes(32))
     conn.execute(
         "INSERT INTO users (username, display_name, password_hash, is_admin, must_change_password, "
-        "                   is_active, created_at) "
-        "VALUES (?, ?, ?, 1, 1, 1, ?)",
-        ("admin", "Administrator", hashed, int(time.time()))
+        "                   is_active, created_at, session_secret) "
+        "VALUES (?, ?, ?, 1, 1, 1, ?, ?)",
+        ("admin", "Administrator", hashed, int(time.time()), sess_secret)
     )
     conn.commit()
     log.warning("=" * 60)
@@ -244,25 +342,32 @@ def create_user(username: str, password: str, display_name: str = "",
     conn = connect()
     if conn.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
         raise ValueError(f"username {username!r} already exists")
+    sess_secret = _b64(secrets.token_bytes(32))
     cur = conn.execute(
         "INSERT INTO users (username, display_name, email, password_hash, "
-        "                   is_admin, must_change_password, is_active, created_at, created_by) "
-        "VALUES (?,?,?,?,?,1,1,?,?)",
+        "                   is_admin, must_change_password, is_active, created_at, "
+        "                   created_by, session_secret) "
+        "VALUES (?,?,?,?,?,1,1,?,?,?)",
         (username, display_name or username, email or "",
          hash_password(password), 1 if is_admin else 0,
-         int(time.time()), created_by)
+         int(time.time()), created_by, sess_secret)
     )
     conn.commit()
     return get_user(cur.lastrowid)
 
 
 def set_password(user_id: int, new_password: str) -> None:
+    """Change a user's password AND rotate their session_secret, which
+    invalidates every previously-issued cookie for them. Standard pattern
+    (Devise et al.) — a password change should log out other devices."""
     if len(new_password) < 6:
         raise ValueError("password must be at least 6 chars")
+    new_sess = _b64(secrets.token_bytes(32))
     conn = connect()
     conn.execute(
-        "UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?",
-        (hash_password(new_password), user_id)
+        "UPDATE users SET password_hash = ?, must_change_password = 0, "
+        "                 session_secret = ? WHERE id = ?",
+        (hash_password(new_password), new_sess, user_id)
     )
     conn.commit()
 
