@@ -3,6 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- Login page evolves often (security fixes, UX repairs); browsers SHOULD
+     re-fetch on every visit so an old buggy version never sticks around
+     after a deploy. -->
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
 <title>BoingTrace — Sign in</title>
 <link rel="icon" type="image/png" href="./boingtrace.png">
 <style>
@@ -136,6 +142,31 @@
 </div>
 
 <script>
+  // ---- last-resort error surfacing -----------------------------------
+  // Without this, a JS exception during init (or inside a handler) is
+  // silent — clicking "Sign in" would do nothing visible. Anything
+  // uncaught lands in the .err banner so the user sees a clue and we
+  // can ask them to read it back.
+  window.addEventListener('error', (e) => {
+    const el = document.getElementById('err');
+    if (el) {
+      el.textContent = 'JS error: ' + (e.message || 'unknown');
+      el.style.display = 'block';
+    }
+    console.error('[login] uncaught error', e);
+  });
+  window.addEventListener('unhandledrejection', (e) => {
+    const el = document.getElementById('err');
+    if (el) {
+      el.textContent = 'JS promise rejection: ' + ((e.reason && e.reason.message) || e.reason || 'unknown');
+      el.style.display = 'block';
+    }
+    console.error('[login] unhandled rejection', e);
+  });
+
+  // ---- build version (also helps spot "old cached page" reports) -----
+  console.log('[login] build 2026-06-15-v2');
+
   // ---- mailto link (built client-side so no server template needed) ----
   const subject = encodeURIComponent('BoingTrace access request');
   const body = encodeURIComponent(
@@ -199,35 +230,43 @@ Thanks!
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     clearErr();
+    console.log('[login] submit, mode=', mode);
     if (mode === 'login') return doLogin();
     if (mode === 'change') return doChange();
   });
 
   async function doLogin() {
     const fd = new FormData(form);
+    const u = fd.get('username'), p = fd.get('password');
+    console.log('[login] doLogin username=', u, 'password.length=', (p||'').length);
+    if (!u || !p) {
+      showErr('Username and password required.');
+      return;
+    }
     try {
-      const r = await fetch('/api/auth/login', { method: 'POST', body: fd });
+      const r = await fetch('/api/auth/login', {
+        method: 'POST', body: fd, credentials: 'same-origin'
+      });
+      console.log('[login] fetch /api/auth/login ->', r.status);
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
-        // /api/auth/login returns {"detail": "invalid username or password"}
-        // on 401; surface it verbatim.
         const detail = (j && (j.detail || j.message)) || `HTTP ${r.status}`;
-        // FastAPI validation errors come back as an array of {msg, loc,...}.
-        // Reduce to one human line.
         const msg = Array.isArray(detail)
           ? detail.map(d => d.msg || JSON.stringify(d)).join(' · ')
           : String(detail);
         throw new Error(msg);
       }
       const data = await r.json();
+      console.log('[login] response user=', data.user);
       if (data.user?.must_change_password) {
-        oldPw = fd.get('password');
+        oldPw = p;
         showForceChange();
         return;
       }
       const next = new URL(location.href).searchParams.get('next') || '/viewer/';
       location.href = next;
     } catch (err) {
+      console.error('[login] login failed', err);
       showErr(err.message);
     }
   }
