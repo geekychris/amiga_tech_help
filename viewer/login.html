@@ -39,8 +39,22 @@
     background: #1a1a22; color: #ddd; border: 1px solid #2a2a35;
     border-radius: 5px; padding: 10px 12px;
     font: 14px ui-monospace, Menlo, monospace;
+    width: 100%; box-sizing: border-box;
   }
   input:focus { outline: none; border-color: #6cf; }
+  /* Password input + eye toggle live in the same row.
+   * The input fills the row; the toggle is an absolutely-positioned
+   * button on the right with enough padding so it doesn't overlap text. */
+  .pw-row { position: relative; }
+  .pw-row input { padding-right: 38px; }
+  .pw-toggle {
+    position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+    background: transparent; border: 0; color: #888; cursor: pointer;
+    font-size: 16px; padding: 4px 8px; line-height: 1; user-select: none;
+    border-radius: 4px;
+  }
+  .pw-toggle:hover { color: #ddd; background: #222; }
+  .pw-toggle:focus { outline: 2px solid #346; outline-offset: 1px; }
   button[type=submit] {
     margin-top: 6px;
     background: linear-gradient(180deg, #245, #234);
@@ -97,7 +111,11 @@
       <input type="text" id="username" name="username" autocomplete="username" autofocus required>
     </label>
     <label>Password
-      <input type="password" id="password" name="password" autocomplete="current-password" required>
+      <span class="pw-row">
+        <input type="password" id="password" name="password" autocomplete="current-password" required>
+        <button type="button" class="pw-toggle" data-for="password"
+                aria-label="Show password" title="Show password">👁</button>
+      </span>
     </label>
     <button type="submit">Sign in</button>
   </form>
@@ -160,6 +178,24 @@ Thanks!
   }
   function clearErr() { errEl.style.display = 'none'; }
 
+  // ---- eye toggle: any button.pw-toggle inside the card flips its
+  //      target <input>'s type between password and text. Uses event
+  //      delegation so newly-injected change-password fields work too.
+  document.querySelector('.card').addEventListener('click', (e) => {
+    const btn = e.target.closest('.pw-toggle');
+    if (!btn) return;
+    const id  = btn.dataset.for;
+    const inp = id ? document.getElementById(id) : null;
+    if (!inp) return;
+    const shown = inp.type === 'text';
+    inp.type = shown ? 'password' : 'text';
+    btn.textContent = shown ? '👁' : '🙈';
+    btn.setAttribute('aria-label', shown ? 'Show password' : 'Hide password');
+    btn.title = shown ? 'Show password' : 'Hide password';
+    // Keep focus where the user was.
+    inp.focus();
+  });
+
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     clearErr();
@@ -204,10 +240,18 @@ Thanks!
         ⚠ This account is using a temporary password. Choose a new one to continue.
       </p>
       <label>New password (min 6 chars)
-        <input type="password" id="new-pw"  name="new_pw"  autocomplete="new-password" required minlength="6">
+        <span class="pw-row">
+          <input type="password" id="new-pw" name="new_pw" autocomplete="new-password" required minlength="6">
+          <button type="button" class="pw-toggle" data-for="new-pw"
+                  aria-label="Show password" title="Show password">👁</button>
+        </span>
       </label>
       <label>Confirm new password
-        <input type="password" id="new-pw2" name="new_pw2" autocomplete="new-password" required minlength="6">
+        <span class="pw-row">
+          <input type="password" id="new-pw2" name="new_pw2" autocomplete="new-password" required minlength="6">
+          <button type="button" class="pw-toggle" data-for="new-pw2"
+                  aria-label="Show password" title="Show password">👁</button>
+        </span>
       </label>
       <div id="match-hint" style="font-size:12px;height:1.4em;line-height:1.4;
            color:#888;margin-top:-2px;"></div>
