@@ -137,6 +137,51 @@ def test_garbage_cookie_safe(auth):
     assert auth.parse_cookie("1.notanumber.zzz") is None
 
 
+def test_change_password_endpoint_reissues_cookie(tmp_path, monkeypatch):
+    """After /api/auth/change-password rotates the session_secret, the
+    response must set a fresh cookie bound to the NEW secret, otherwise
+    the browser's old cookie is dead-on-arrival on the next request and
+    the user is silently logged out."""
+    import sqlite3 as _sq3
+    from fastapi.testclient import TestClient
+    from api import db as db_mod, auth as auth_mod, server as srv
+
+    db = tmp_path / "auth.sqlite"
+
+    def fc():
+        c = _sq3.connect(db); c.row_factory = _sq3.Row; return c
+
+    monkeypatch.setattr(db_mod,   "AUTH_DB_PATH", db)
+    monkeypatch.setattr(db_mod,   "connect_auth", fc)
+    monkeypatch.setattr(auth_mod, "connect",      fc)
+    monkeypatch.setenv("BOINGTRACE_SECRET_KEY", "y" * 32)
+    monkeypatch.setattr(auth_mod, "_SECRET", b"")
+
+    auth_mod.ensure_schema()
+    auth_mod.create_user("alice", "before6")
+
+    client = TestClient(srv.app, raise_server_exceptions=False)
+    r = client.post("/api/auth/login",
+                    data={"username": "alice", "password": "before6"})
+    assert r.status_code == 200
+    pre_cookie = client.cookies.get("bt_session")
+    assert pre_cookie
+
+    r = client.post("/api/auth/change-password",
+                    json={"current_password": "before6",
+                          "new_password":     "after-much-better"})
+    assert r.status_code == 200, r.text
+    # A fresh cookie should have been set in the response.
+    post_cookie = client.cookies.get("bt_session")
+    assert post_cookie
+    assert post_cookie != pre_cookie
+
+    # And the new cookie must validate against the new secret.
+    r = client.get("/api/auth/whoami")
+    assert r.status_code == 200
+    assert r.json()["user"]["username"] == "alice"
+
+
 def test_existing_users_get_backfilled_secret_on_ensure_schema(tmp_path, monkeypatch):
     """A DB that was created before this fix (users.session_secret column
     missing OR NULL) gets the column added + filled in by ensure_schema."""

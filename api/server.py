@@ -210,12 +210,24 @@ class ChangePasswordBody(BaseModel):
 
 
 @app.post("/api/auth/change-password")
-def auth_change_password(request: Request, body: ChangePasswordBody):
+def auth_change_password(request: Request, response: Response,
+                         body: ChangePasswordBody):
     u = require_user(request)
     full = auth_mod.get_user_by_username(u["username"])
     if not auth_mod.verify_password(body.current_password, full["password_hash"]):
         raise HTTPException(401, "current password incorrect")
     auth_mod.set_password(u["id"], body.new_password)
+    # set_password() rotates session_secret, which invalidates EVERY
+    # existing cookie for this user — including the one the browser is
+    # using right now. Re-issue a fresh one against the new secret so
+    # the user stays logged in. (Without this, the next request after
+    # change-password redirects back to /login.html.)
+    exp = int(_time.time()) + auth_mod.COOKIE_MAX_AGE
+    cookie = auth_mod.make_cookie(u["id"], exp)
+    if cookie:
+        response.set_cookie(auth_mod.COOKIE_NAME, cookie,
+                            max_age=auth_mod.COOKIE_MAX_AGE,
+                            httponly=True, samesite="lax")
     return {"ok": True}
 
 
