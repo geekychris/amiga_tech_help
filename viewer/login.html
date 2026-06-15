@@ -165,7 +165,7 @@
   });
 
   // ---- build version (also helps spot "old cached page" reports) -----
-  console.log('[login] build 2026-06-15-v2');
+  console.log('[login] build 2026-06-15-v3');
 
   // ---- mailto link (built client-side so no server template needed) ----
   const subject = encodeURIComponent('BoingTrace access request');
@@ -294,32 +294,35 @@ Thanks!
       </label>
       <div id="match-hint" style="font-size:12px;height:1.4em;line-height:1.4;
            color:#888;margin-top:-2px;"></div>
-      <button type="submit" id="change-submit" disabled>Change password &amp; sign in</button>
+      <button type="submit" id="change-submit">Change password &amp; sign in</button>
     `;
     const a = document.getElementById('new-pw');
     const b = document.getElementById('new-pw2');
     const hint = document.getElementById('match-hint');
-    const btn  = document.getElementById('change-submit');
 
+    // The submit button stays clickable at all times. updateHint() drives
+    // visual feedback only; clicking with invalid input lets doChange()
+    // show a clear error message. (Previously the button was disabled,
+    // which made invalid clicks look identical to a JS-broken page.)
     function updateHint() {
       if (!a.value && !b.value) {
         hint.textContent = ''; hint.style.color = '#888';
-        btn.disabled = true; return;
+        return;
       }
       if (a.value.length < 6) {
         hint.textContent = `Need at least 6 characters (have ${a.value.length}).`;
-        hint.style.color = '#fa8'; btn.disabled = true; return;
+        hint.style.color = '#fa8'; return;
       }
       if (!b.value) {
         hint.textContent = 'Confirm the password below.';
-        hint.style.color = '#aaa'; btn.disabled = true; return;
+        hint.style.color = '#aaa'; return;
       }
       if (a.value !== b.value) {
         hint.textContent = "Passwords don't match.";
-        hint.style.color = '#fa8'; btn.disabled = true; return;
+        hint.style.color = '#fa8'; return;
       }
       hint.textContent = '✓ Passwords match.';
-      hint.style.color = '#6f9'; btn.disabled = false;
+      hint.style.color = '#6f9';
     }
     a.addEventListener('input', updateHint);
     b.addEventListener('input', updateHint);
@@ -329,14 +332,20 @@ Thanks!
   async function doChange() {
     const a = document.getElementById('new-pw').value;
     const b = document.getElementById('new-pw2').value;
-    if (a.length < 6)    return showErr('Password must be at least 6 characters.');
-    if (a !== b)         return showErr("Passwords don't match.");
+    console.log('[login] doChange new.length=', a.length,
+                'confirm.length=', b.length, 'match=', a === b);
+    if (a.length < 6) return showErr(
+      `Password must be at least 6 characters (you typed ${a.length}).`);
+    if (a !== b)      return showErr("Passwords don't match.");
+    if (!oldPw)       return showErr(
+      'Lost the old password from the login step — refresh and try again.');
     try {
       const r = await fetch('/api/auth/change-password', {
         method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ current_password: oldPw, new_password: a }),
         credentials: 'same-origin',
       });
+      console.log('[login] fetch /api/auth/change-password ->', r.status);
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
         const detail = (j && (j.detail || j.message)) || `HTTP ${r.status}`;
@@ -344,9 +353,11 @@ Thanks!
           ? detail.map(d => d.msg || JSON.stringify(d)).join(' · ')
           : String(detail));
       }
+      console.log('[login] change-password OK; redirecting');
       const next = new URL(location.href).searchParams.get('next') || '/viewer/';
       location.href = next;
     } catch (err) {
+      console.error('[login] change-password failed', err);
       showErr(err.message);
     }
   }
