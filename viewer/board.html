@@ -127,6 +127,9 @@
   <a href="./index.html" title="BoingTrace home" style="display:inline-flex;align-items:center;text-decoration:none;"><img src="./boingtrace.png" alt="BoingTrace" class="nav-logo"></a>
   <a href="./index.html">← Boards</a>
   <h1 id="title">Board</h1>
+  <a id="photo-link" href="#" style="font-size:12px;color:#9df;border:1px solid #345;
+       padding:2px 8px;border-radius:99px;text-decoration:none;display:none;"
+     title="Switch to the registered photo view">📷 Photo view</a>
   <span class="meta" id="meta"></span>
   <span class="live" id="live-status" title="If lit, clicks on the board view trigger lookups">selection relay: …</span>
 </header>
@@ -195,6 +198,21 @@
   const file  = params.get('pcb')   || 'amiga2000.kicad_pcb';
   document.getElementById('kc').setAttribute('src', `../kicad/${board}/${file}`);
   document.getElementById('title').textContent = board;
+
+  // ---- "Photo view" link in the header — reveals only when a calibrated
+  //      photo exists for this board. Cheap probe: GET /api/board-images/<b>.
+  (async () => {
+    try {
+      const r = await fetch(`/api/board-images/${encodeURIComponent(board)}`);
+      if (!r.ok) return;
+      const d = await r.json();
+      const calibrated = (d.images || []).filter(i => i.transform);
+      if (!calibrated.length) return;
+      const link = document.getElementById('photo-link');
+      link.href = `./board-photo.html?board=${encodeURIComponent(board)}`;
+      link.style.display = 'inline-block';
+    } catch (e) {}
+  })();
   document.getElementById('meta').textContent  = file;
 
   const BOARD_TO_MODEL = {

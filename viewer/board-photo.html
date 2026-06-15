@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<title>BoingTrace — Board photo</title>
+<link rel="icon" type="image/png" href="./boingtrace.png">
+<link rel="stylesheet" href="./ask-tab.css">
+<link rel="stylesheet" href="./mobile.css">
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: #111; color: #ddd;
+    font: 13px/1.45 system-ui, -apple-system, sans-serif;
+    display: grid;
+    grid-template-rows: auto auto 1fr;
+    grid-template-columns: 1fr 360px;
+    grid-template-areas: "header header" "controls controls" "viewer sidebar";
+  }
+  header {
+    grid-area: header;
+    padding: 8px 16px; border-bottom: 1px solid #333;
+    display: flex; gap: 14px; align-items: baseline;
+  }
+  header a { color: #6cf; text-decoration: none; font-size: 12px; }
+  header h1 { font-size: 14px; margin: 0; font-weight: 600; }
+  header .pill {
+    background: #1a2a3a; color: #6cf; padding: 2px 8px;
+    border-radius: 99px; font-size: 11px;
+    font-family: ui-monospace, Menlo, monospace;
+  }
+  header .meta { margin-left: auto; color: #888; font-size: 11px; }
+  #controls {
+    grid-area: controls; padding: 6px 16px; border-bottom: 1px solid #2a2a2a;
+    background: #161616;
+    display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
+  }
+  #controls label { color: #aaa; font-size: 11px;
+    text-transform: uppercase; letter-spacing: 0.06em; }
+  #controls select, #controls input[type=text] {
+    background: #1a1a22; color: #ddd; border: 1px solid #2a2a35;
+    border-radius: 5px; padding: 4px 8px;
+    font: 12px ui-monospace, Menlo, monospace;
+  }
+  #controls .toggle {
+    display: inline-flex; align-items: center; gap: 4px;
+    color: #aab; font-size: 11px;
+  }
+  #viewer {
+    grid-area: viewer; background: #0a0a0a; overflow: auto;
+    position: relative; min-width: 0; min-height: 0;
+  }
+  #stage {
+    position: relative; display: inline-block;
+    transform-origin: 0 0;       /* scale + translate from top-left */
+  }
+  #stage img {
+    display: block; user-select: none;
+  }
+  #stage svg {
+    position: absolute; left: 0; top: 0; pointer-events: none;
+  }
+  .hit {
+    fill: rgba(108, 240, 153, 0.0);
+    stroke: #6f9; stroke-width: 0.8; cursor: pointer;
+    pointer-events: all; transition: fill .12s, stroke-width .12s;
+  }
+  .hit:hover, .hit.sel {
+    fill: rgba(108, 240, 153, 0.25); stroke-width: 1.6;
+  }
+  .label {
+    fill: #fff; font: 600 10px ui-monospace, Menlo, monospace;
+    paint-order: stroke; stroke: #000; stroke-width: 2;
+    pointer-events: none;
+  }
+  #sidebar {
+    grid-area: sidebar; border-left: 1px solid #333;
+    padding: 14px; overflow-y: auto;
+    background: #131316;
+  }
+  #sidebar h2 {
+    font-size: 11px; color: #888; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.06em; margin: 0 0 8px;
+  }
+  #sidebar .empty { color: #666; font-size: 12px; }
+  .pinned {
+    background: #16171c; border: 1px solid #232631;
+    border-radius: 4px; padding: 8px 10px; font-size: 12px;
+  }
+  .pinned .rd { color: #9df; font-family: ui-monospace, Menlo, monospace;
+    font-size: 14px; font-weight: 600; }
+  .pinned .row { color: #aab; margin-top: 2px; }
+  .pinned .row b { color: #888; min-width: 50px; display: inline-block; }
+  .err-banner {
+    background: #2a1a1a; color: #faa; border: 1px solid #4a2a2a;
+    padding: 6px 10px; border-radius: 5px; font-size: 12px;
+    margin: 8px 16px; display: none;
+  }
+  .empty-state {
+    text-align: center; color: #888; padding: 60px 20px;
+  }
+  .empty-state h3 { color: #cdd; margin: 0 0 6px; }
+  .empty-state a {
+    display: inline-block; margin-top: 10px;
+    color: #6cf; text-decoration: none; padding: 6px 14px;
+    border: 1px solid #346; border-radius: 5px;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <a href="./index.html">Boards</a>
+  <h1>Photo view <span class="pill" id="board-pill"></span></h1>
+  <div class="meta" id="header-meta"></div>
+</header>
+
+<div id="controls">
+  <label>Photo
+    <select id="img-picker"></select>
+  </label>
+  <label>Refdes
+    <input type="text" id="rd-find" list="rd-options" autocomplete="off" placeholder="e.g. U175">
+    <datalist id="rd-options"></datalist>
+  </label>
+  <span class="toggle">
+    <input type="checkbox" id="show-labels"> labels
+  </span>
+  <span class="toggle">
+    <input type="checkbox" id="show-all" checked> show all refdes
+  </span>
+  <span style="margin-left:auto;font-size:11px;color:#888;" id="fit-meta"></span>
+</div>
+
+<div class="err-banner" id="err"></div>
+
+<div id="viewer">
+  <div id="stage">
+    <img id="photo" alt="" draggable="false">
+    <svg id="overlay" xmlns="http://www.w3.org/2000/svg"></svg>
+  </div>
+  <div id="empty" class="empty-state" style="display:none;">
+    <h3>No photos registered for this board yet</h3>
+    <p>Admin: upload + calibrate a photo in the Board photos page.</p>
+    <a href="./board-images.html">Open registration page →</a>
+  </div>
+</div>
+
+<aside id="sidebar">
+  <h2>Pinned</h2>
+  <div id="pinned-box" class="empty">Click a green box on the photo, or type a refdes above.</div>
+</aside>
+
+<script>
+  window.addEventListener('error', (e) => {
+    const el = document.getElementById('err');
+    el.textContent = 'JS error: ' + (e.message||'unknown');
+    el.style.display = 'block';
+  });
+  console.log('[photo] build 2026-06-15-v1');
+
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g,
+    c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c]);
+
+  const params = new URL(location.href).searchParams;
+  const boardDir = params.get('board') || '';
+  document.getElementById('board-pill').textContent = boardDir || '(no board)';
+
+  let imageRec   = null;     // currently-rendered image record (with transform)
+  let positions  = {};        // {refdes: {x, y}} in board coords
+  let scale      = 1.0;       // viewer zoom
+
+  function applyAffine(m, [x, y]) {
+    return [m[0]*x + m[1]*y + m[2], m[3]*x + m[4]*y + m[5]];
+  }
+
+  async function init() {
+    if (!boardDir) {
+      document.getElementById('err').textContent = 'No `board` query parameter.';
+      document.getElementById('err').style.display = 'block';
+      return;
+    }
+    // Load refdes positions (KiCad first, NetScope fallback).
+    try {
+      const r = await fetch(`/api/board-positions/${encodeURIComponent(boardDir)}`);
+      if (r.ok) {
+        const d = await r.json();
+        positions = d.refdes || {};
+      }
+    } catch (e) {}
+    if (!Object.keys(positions).length) {
+      try {
+        const r = await fetch(`/raw/netscope/latest/boards/${encodeURIComponent(boardDir)}/parts.json`);
+        if (r.ok) {
+          const parts = await r.json();
+          for (const p of (parts.data || parts.parts || parts || [])) {
+            const rd = p.refdes || p.ref;
+            if (rd) positions[String(rd).toUpperCase()] = { x: p.x, y: p.y };
+          }
+        }
+      } catch (e) {}
+    }
+    populateRefdesAutocomplete();
+
+    // Load registered photos.
+    const r = await fetch(`/api/board-images/${encodeURIComponent(boardDir)}`);
+    const d = await r.json();
+    const calibrated = (d.images || []).filter(img => img.transform);
+    const picker = document.getElementById('img-picker');
+    picker.innerHTML = '';
+    if (!calibrated.length) {
+      document.getElementById('empty').style.display = 'block';
+      document.getElementById('stage').style.display = 'none';
+      document.getElementById('header-meta').textContent =
+        `${(d.images || []).length} photo(s) uploaded · 0 calibrated`;
+      return;
+    }
+    for (const img of calibrated) {
+      const o = document.createElement('option');
+      o.value = img.id;
+      o.textContent = img.label || img.filename;
+      picker.appendChild(o);
+    }
+    picker.addEventListener('change', () => loadImage(Number(picker.value)));
+    loadImage(Number(picker.value));
+  }
+
+  function populateRefdesAutocomplete() {
+    const dl = document.getElementById('rd-options');
+    dl.innerHTML = '';
+    const keys = Object.keys(positions).sort();
+    for (const k of keys.slice(0, 1500)) {
+      const o = document.createElement('option');
+      o.value = k;
+      dl.appendChild(o);
+    }
+  }
+
+  async function loadImage(id) {
+    const r = await fetch(`/api/board-images/${encodeURIComponent(boardDir)}/${id}`);
+    if (!r.ok) return;
+    imageRec = await r.json();
+    const img = document.getElementById('photo');
+    img.src = imageRec.url;
+    img.onload = () => layout();
+    document.getElementById('header-meta').textContent =
+      `${imageRec.width_px}×${imageRec.height_px} · rms ${imageRec.rms_px}px / max ${imageRec.max_px}px`;
+    document.getElementById('fit-meta').textContent =
+      `${(imageRec.anchors || []).length} anchor(s) · ${Object.keys(positions).length} refdes available`;
+  }
+
+  function layout() {
+    const img = document.getElementById('photo');
+    const stage = document.getElementById('stage');
+    stage.style.width  = img.naturalWidth  + 'px';
+    stage.style.height = img.naturalHeight + 'px';
+    const svg = document.getElementById('overlay');
+    svg.setAttribute('width',  img.naturalWidth);
+    svg.setAttribute('height', img.naturalHeight);
+    svg.setAttribute('viewBox', `0 0 ${img.naturalWidth} ${img.naturalHeight}`);
+    redrawOverlay();
+  }
+
+  function redrawOverlay() {
+    const svg = document.getElementById('overlay');
+    svg.innerHTML = '';
+    if (!imageRec || !imageRec.transform) return;
+    const m = imageRec.transform;
+    const showAll = document.getElementById('show-all').checked;
+    const showLabels = document.getElementById('show-labels').checked;
+
+    if (!showAll) return;
+    // For every known refdes, project its source coord through the affine
+    // and draw a click-hitbox + optional label.
+    let n = 0;
+    for (const [rd, pos] of Object.entries(positions)) {
+      if (n++ > 1500) break;
+      const [px, py] = applyAffine(m, [pos.x, pos.y]);
+      // Hitbox: small circle for now (KiCad/NetScope don't carry footprint
+      // size on every refdes consistently — circle is universally useful).
+      const r = 8;
+      const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      g.dataset.refdes = rd;
+      g.innerHTML =
+        `<circle class="hit" cx="${px}" cy="${py}" r="${r}"></circle>` +
+        (showLabels ? `<text class="label" x="${px + r + 2}" y="${py + 3}">${esc(rd)}</text>` : '');
+      svg.appendChild(g);
+      g.querySelector('.hit').addEventListener('click', () => pinRefdes(rd, { px, py }));
+    }
+  }
+
+  function pinRefdes(rd, hint) {
+    document.querySelectorAll('#overlay .hit.sel').forEach(el => el.classList.remove('sel'));
+    const g = document.querySelector(`#overlay g[data-refdes="${CSS.escape(rd)}"]`);
+    if (g) g.querySelector('.hit').classList.add('sel');
+    const pos = positions[rd] || {};
+    const box = document.getElementById('pinned-box');
+    box.classList.remove('empty');
+    box.innerHTML = `
+      <div class="pinned">
+        <div class="rd">${esc(rd)}</div>
+        <div class="row"><b>board</b> (${(pos.x ?? '?').toFixed?.(2) ?? pos.x}, ${(pos.y ?? '?').toFixed?.(2) ?? pos.y})</div>
+        ${hint
+          ? `<div class="row"><b>photo</b> (${Math.round(hint.px)}, ${Math.round(hint.py)})</div>`
+          : ''}
+        <div class="row" style="margin-top:8px;">
+          <a href="./board.html?board=${encodeURIComponent(boardDir)}&refdes=${encodeURIComponent(rd)}"
+             style="color:#6cf;text-decoration:none;">Open in KiCanvas →</a>
+        </div>
+        <div class="row">
+          <a href="./board-netscope.html?board=${encodeURIComponent(boardDir)}&refdes=${encodeURIComponent(rd)}"
+             style="color:#6cf;text-decoration:none;">Open in NetScope →</a>
+        </div>
+      </div>
+    `;
+  }
+
+  // ---- controls ------------------------------------------------------
+  document.getElementById('rd-find').addEventListener('change', (e) => {
+    const rd = (e.target.value || '').trim().toUpperCase();
+    if (rd && positions[rd]) pinRefdes(rd);
+  });
+  document.getElementById('show-labels').addEventListener('change', redrawOverlay);
+  document.getElementById('show-all').addEventListener('change', redrawOverlay);
+
+  init();
+</script>
+</body>
+</html>

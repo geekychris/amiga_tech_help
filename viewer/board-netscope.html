@@ -150,6 +150,9 @@
   <a href="./index.html" title="BoingTrace home" style="display:inline-flex;align-items:center;text-decoration:none;"><img src="./boingtrace.png" alt="BoingTrace" class="nav-logo"></a>
   <a href="./index.html">← Boards</a>
   <h1 id="title">NetScope mirror</h1>
+  <a id="photo-link" href="#" style="font-size:12px;color:#9df;border:1px solid #345;
+       padding:2px 8px;border-radius:99px;text-decoration:none;display:none;"
+     title="Switch to the registered photo view">📷 Photo view</a>
   <span class="meta" id="meta"></span>
   <span class="tag">interactive · NetScope/amigapcb mirror</span>
 </header>
@@ -253,6 +256,20 @@
   const params = new URLSearchParams(location.search);
   const boardId = params.get('board') || 'a4k';   // default to A4000D Rev B
   document.getElementById('title').textContent = boardId;
+
+  // ---- "Photo view" link, revealed when a calibrated photo is on file.
+  (async () => {
+    try {
+      const r = await fetch(`/api/board-images/${encodeURIComponent(boardId)}`);
+      if (!r.ok) return;
+      const d = await r.json();
+      const calibrated = (d.images || []).filter(i => i.transform);
+      if (!calibrated.length) return;
+      const link = document.getElementById('photo-link');
+      link.href = `./board-photo.html?board=${encodeURIComponent(boardId)}`;
+      link.style.display = 'inline-block';
+    } catch (e) {}
+  })();
 
   // boardId → our corpus model code (for refdes scope filtering).
   const BOARD_TO_MODEL = {

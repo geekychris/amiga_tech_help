@@ -19,7 +19,7 @@ from typing import Optional
 
 import time
 
-from fastapi import FastAPI, HTTPException, Query, Request, Response, Form, Depends, Cookie
+from fastapi import FastAPI, HTTPException, Query, Request, Response, Form, Depends, Cookie, UploadFile, File
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import RedirectResponse, JSONResponse, FileResponse
 from pydantic import BaseModel
@@ -31,6 +31,7 @@ from . import annotations as anno
 from . import auth as auth_mod
 from . import llm_log as llm_log_mod
 from . import feedback as feedback_mod
+from . import board_images as board_images_mod
 from .logging_config import get_logger
 
 log = get_logger("api.server")
@@ -60,6 +61,10 @@ try:
     feedback_mod.ensure_schema()
 except Exception as e:
     log.warning("feedback.ensure_schema() failed: %s", e)
+try:
+    board_images_mod.ensure_schema()
+except Exception as e:
+    log.warning("board_images.ensure_schema() failed: %s", e)
 
 
 # ---- auth helpers + middleware ------------------------------------------
@@ -1333,6 +1338,88 @@ def refdes_notes(refdes: str, limit: int = 20) -> dict:
     U175 is clicked."""
     notes = anno.list_for_refdes_any_board(refdes, limit=limit)
     return {"refdes": refdes.upper(), "count": len(notes), "notes": notes}
+
+
+# ----- Board photos: register + serve --------------------------------------
+
+@app.get("/api/board-images/{board_dir}")
+def list_board_images(request: Request, board_dir: str) -> dict:
+    """List every registered photo for a board (admin + viewer use this)."""
+    images = board_images_mod.list_for_board(board_dir)
+    return {"board": board_dir, "count": len(images), "images": images}
+
+
+@app.get("/api/board-images/{board_dir}/{image_id}")
+def get_board_image(request: Request, board_dir: str, image_id: int) -> dict:
+    img = board_images_mod.get_one(image_id)
+    if not img or img.get("board_dir") != board_dir:
+        raise HTTPException(404, "not found")
+    return img
+
+
+@app.post("/api/admin/board-images")
+async def admin_upload_board_image(request: Request,
+                                    file: UploadFile = File(...),
+                                    board_dir: str = Form(...),
+                                    label: Optional[str] = Form(None)) -> dict:
+    require_admin(request)
+    body = await file.read()
+    if not body:
+        raise HTTPException(400, "empty upload")
+    u = _get_current_user(request)
+    rec = board_images_mod.save_image(
+        board_dir=board_dir,
+        filename=file.filename or "photo.png",
+        body=body,
+        label=label,
+        uploaded_by=(u or {}).get("id"),
+    )
+    return rec
+
+
+class CalibrationBody(BaseModel):
+    anchors: list[dict]                  # each {refdes, sx, sy, tx, ty}
+    notes:   Optional[str] = None
+
+
+@app.patch("/api/admin/board-images/{image_id}/calibration")
+def admin_save_calibration(request: Request, image_id: int,
+                           body: CalibrationBody) -> dict:
+    require_admin(request)
+    try:
+        rec = board_images_mod.save_calibration(
+            image_id, body.anchors, notes=body.notes)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        # Includes DegenerateAnchorsError — friendlier code
+        raise HTTPException(400, f"calibration failed: {e}")
+    return rec
+
+
+@app.delete("/api/admin/board-images/{image_id}")
+def admin_delete_board_image(request: Request, image_id: int) -> dict:
+    require_admin(request)
+    try:
+        board_images_mod.delete(image_id)
+    except LookupError:
+        raise HTTPException(404, "not found")
+    return {"ok": True}
+
+
+@app.get("/board-photos/{board_dir}/{filename}")
+def serve_board_photo(request: Request, board_dir: str, filename: str):
+    """Static-style serve for uploaded board photos. Auth-gated by the
+    middleware (only logged-in users see them)."""
+    from fastapi.responses import FileResponse
+    root = Path(__file__).resolve().parent.parent / "raw" / "board_photos"
+    # Path traversal guard.
+    target = (root / board_dir / filename).resolve()
+    if not str(target).startswith(str(root.resolve())):
+        raise HTTPException(400, "invalid path")
+    if not target.is_file():
+        raise HTTPException(404, "photo not found")
+    return FileResponse(str(target))
 
 
 @app.get("/api/connected/{board_dir}/{refdes}")
