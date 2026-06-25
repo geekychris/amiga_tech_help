@@ -72,6 +72,9 @@ services:
     image: gravel:latest
     container_name: gravel-server
     restart: unless-stopped
+    # Run as the host user so the bind-mounted store stays read/writable
+    # without sudo. Override per-host if your UID isn't 1000.
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
     # Host networking so the BoingTrace uvicorn (also host-networked) can
     # reach gravel via 127.0.0.1:8766, matching the local-dev setup.
     network_mode: host

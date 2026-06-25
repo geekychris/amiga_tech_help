@@ -19,12 +19,19 @@ set -euo pipefail
 
 REMOTE="${REMOTE:-chris@mp2.local}"
 REMOTE_BASE="${REMOTE_BASE:-\$HOME/code}"      # expanded server-side
-DATA_DIR="${DATA_DIR:-/srv/amiga}"
+# Default to a user-writable path so the deploy needs no sudo. Override
+# with DATA_DIR=/srv/amiga (and pre-create + chown that dir once) if you
+# prefer the system-wide location.
+DATA_DIR="${DATA_DIR:-\$HOME/amiga-data}"      # expanded server-side
 BIND_ADDR="${BIND_ADDR:-127.0.0.1}"
 BIND_PORT="${BIND_PORT:-8765}"
 OLLAMA_URL="${OLLAMA_URL:-http://spark.local:11434}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
 PUSH_GRAVEL_STORE="${PUSH_GRAVEL_STORE:-0}"
+# Some remotes (mp2.local) have a stale Rancher Desktop *current* context
+# even though the system-docker socket is the one that's actually
+# listening. Pin to the system socket explicitly via DOCKER_HOST.
+REMOTE_DOCKER_HOST="${REMOTE_DOCKER_HOST:-unix:///var/run/docker.sock}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AK_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -40,14 +47,18 @@ echo
 ssh "$REMOTE" "
   set -euo pipefail
   mkdir -p \"$REMOTE_BASE/amiga_knowledge\" \"$REMOTE_BASE/gravel\"
-  if [[ ! -d $DATA_DIR ]]; then
-    echo '>> creating data dirs (sudo)'
-    sudo mkdir -p $DATA_DIR/raw $DATA_DIR/processed $DATA_DIR/kicad \
-                  $DATA_DIR/logs $DATA_DIR/vendor $DATA_DIR/gravel_store
-    sudo chown -R \"\$USER:\$USER\" $DATA_DIR
+  # Try without sudo first (user-writable path).
+  if mkdir -p $DATA_DIR/raw $DATA_DIR/processed $DATA_DIR/kicad \
+              $DATA_DIR/logs $DATA_DIR/vendor $DATA_DIR/gravel_store 2>/dev/null; then
+    echo \">> data dirs ready under $DATA_DIR (no sudo)\"
   else
-    mkdir -p $DATA_DIR/gravel_store 2>/dev/null || \
-      sudo mkdir -p $DATA_DIR/gravel_store && sudo chown -R \"\$USER:\$USER\" $DATA_DIR/gravel_store
+    echo \">> $DATA_DIR not writable; trying sudo (you may be prompted on the remote)\"
+    sudo -n mkdir -p $DATA_DIR/raw $DATA_DIR/processed $DATA_DIR/kicad \
+                     $DATA_DIR/logs $DATA_DIR/vendor $DATA_DIR/gravel_store \
+      || { echo 'sudo without -n needs a tty; run this once manually:'; \
+           echo \"  sudo mkdir -p $DATA_DIR/{raw,processed,kicad,logs,vendor,gravel_store} && sudo chown -R \\\$USER:\\\$USER $DATA_DIR\"; \
+           exit 2; }
+    sudo -n chown -R \"\$USER:\$USER\" $DATA_DIR
   fi
 "
 
@@ -55,7 +66,7 @@ ssh "$REMOTE" "
 # 2. Push amiga_knowledge (exclude large/local-only dirs).
 # --------------------------------------------------------------------------
 echo "==> rsync amiga_knowledge"
-rsync -azh --delete --info=stats1 \
+rsync -azh --delete --stats \
   --exclude '.git/' \
   --exclude '__pycache__/' \
   --exclude '*.pyc' \
@@ -77,7 +88,7 @@ rsync -azh --delete --info=stats1 \
 # 3. Push gravel (exclude build artefacts).
 # --------------------------------------------------------------------------
 echo "==> rsync gravel"
-rsync -azh --delete --info=stats1 \
+rsync -azh --delete --stats \
   --exclude '.git/' \
   --exclude 'target/' \
   --exclude '.DS_Store' \
@@ -91,11 +102,11 @@ rsync -azh --delete --info=stats1 \
 # --------------------------------------------------------------------------
 if [[ "$PUSH_GRAVEL_STORE" == "1" ]]; then
   echo "==> shipping pre-populated gravel_store + embeddings_cache"
-  rsync -azh --info=stats1 \
+  rsync -azh --stats \
     "$AK_DIR/processed/gravel_store/" "$REMOTE:$DATA_DIR/gravel_store/"
   if [[ -d "$AK_DIR/processed/embeddings_cache" ]]; then
     ssh "$REMOTE" "mkdir -p $DATA_DIR/processed/embeddings_cache"
-    rsync -azh --info=stats1 \
+    rsync -azh --stats \
       "$AK_DIR/processed/embeddings_cache/" "$REMOTE:$DATA_DIR/processed/embeddings_cache/"
   fi
 fi
@@ -123,12 +134,12 @@ ssh "$REMOTE" "
 # --------------------------------------------------------------------------
 if [[ "$SKIP_BUILD" == "1" ]]; then
   echo "==> SKIP_BUILD=1 → docker compose up -d (no build)"
-  ssh "$REMOTE" "cd $REMOTE_BASE/amiga_knowledge && docker compose up -d gravel web"
+  ssh "$REMOTE" "cd $REMOTE_BASE/amiga_knowledge && DOCKER_HOST=$REMOTE_DOCKER_HOST docker compose up -d gravel web"
 else
   echo "==> docker compose build (gravel + web)"
-  ssh "$REMOTE" "cd $REMOTE_BASE/amiga_knowledge && docker compose build gravel web"
+  ssh "$REMOTE" "cd $REMOTE_BASE/amiga_knowledge && DOCKER_HOST=$REMOTE_DOCKER_HOST docker compose build gravel web"
   echo "==> docker compose up -d gravel web"
-  ssh "$REMOTE" "cd $REMOTE_BASE/amiga_knowledge && docker compose up -d gravel web"
+  ssh "$REMOTE" "cd $REMOTE_BASE/amiga_knowledge && DOCKER_HOST=$REMOTE_DOCKER_HOST docker compose up -d gravel web"
 fi
 
 # --------------------------------------------------------------------------
@@ -139,7 +150,7 @@ sleep 5
 ssh "$REMOTE" "
   set -e
   echo '--- containers ---'
-  docker compose -f $REMOTE_BASE/amiga_knowledge/docker-compose.yml ps
+  DOCKER_HOST=$REMOTE_DOCKER_HOST docker compose -f $REMOTE_BASE/amiga_knowledge/docker-compose.yml ps
   echo
   echo '--- gravel /v1/stats ---'
   curl -fsS http://127.0.0.1:8766/v1/stats || echo 'gravel not reachable'
