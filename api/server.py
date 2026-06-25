@@ -238,6 +238,53 @@ def auth_change_password(request: Request, response: Response,
 
 # ---- admin endpoints -----------------------------------------------------
 
+import os as _os
+import urllib.request as _urlreq
+import urllib.error as _urlerr
+
+GRAVEL_URL = _os.environ.get("GRAVEL_URL", "http://127.0.0.1:8766")
+
+
+@app.api_route(
+    "/api/admin/gravel/{rest:path}",
+    methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+)
+async def admin_gravel_proxy(request: Request, rest: str):
+    """Same-origin reverse-proxy for gravel-server, admin-only.
+
+    Middleware already enforces is_admin for `/api/admin/`; this handler
+    just streams the upstream response. Lets the admin graph viewer use
+    `fetch('/api/admin/gravel/v1/...')` without CORS or a second login.
+    """
+    require_admin(request)
+    upstream = GRAVEL_URL.rstrip("/") + "/" + rest
+    if request.url.query:
+        upstream += "?" + request.url.query
+    body = await request.body()
+    req = _urlreq.Request(
+        upstream,
+        data=body if body else None,
+        method=request.method,
+    )
+    # Forward Content-Type; skip Host / Cookie / auth.
+    ct = request.headers.get("content-type")
+    if ct:
+        req.add_header("Content-Type", ct)
+    try:
+        with _urlreq.urlopen(req, timeout=30) as resp:
+            data = resp.read()
+            return Response(
+                content=data,
+                status_code=resp.status,
+                media_type=resp.headers.get("content-type", "application/octet-stream"),
+            )
+    except _urlerr.HTTPError as e:
+        return Response(content=e.read(), status_code=e.code,
+                        media_type=e.headers.get("content-type", "text/plain"))
+    except Exception as e:
+        return JSONResponse({"error": f"gravel-server unreachable: {e}"}, status_code=502)
+
+
 class CreateUserBody(BaseModel):
     username:     str
     password:     str
