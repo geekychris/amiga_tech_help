@@ -1,73 +1,167 @@
 #!/usr/bin/env bash
-# Run this ON the target host (mp2.hitorro.com) to install the service.
+# Deploy the BoingTrace + Gravel stack to a remote host (default mp2.local).
 #
-# Idempotent: re-running pulls fresh code, re-builds the image, and runs
-# `docker compose run --rm setup` to pick up any new extractors.
+# Designed to be run from the workstation that holds the source repos.
+# It rsyncs both `amiga_knowledge` and `gravel` to the remote, then
+# `ssh`es over to build and bring everything up via docker compose.
 #
-# Assumes Docker (with the compose v2 plugin) and git are already installed.
+# Idempotent — re-running pushes deltas and brings the stack back up.
+# No data is wiped; the bind-mounted /srv/amiga/* trees on the remote are
+# untouched.
+#
+# Usage:
+#   scripts/deploy_mp2.sh                            # defaults
+#   REMOTE=chris@mp2.local scripts/deploy_mp2.sh     # explicit host
+#   SKIP_BUILD=1 scripts/deploy_mp2.sh               # rsync + restart only
+#   PUSH_GRAVEL_STORE=1 scripts/deploy_mp2.sh        # also ship the local store
+#
 set -euo pipefail
 
-REPO_URL="${REPO_URL:-https://github.com/geekychris/amiga_tech_help.git}"
-APP_DIR="${APP_DIR:-$HOME/amiga_knowledge}"
+REMOTE="${REMOTE:-chris@mp2.local}"
+REMOTE_BASE="${REMOTE_BASE:-\$HOME/code}"      # expanded server-side
 DATA_DIR="${DATA_DIR:-/srv/amiga}"
 BIND_ADDR="${BIND_ADDR:-127.0.0.1}"
 BIND_PORT="${BIND_PORT:-8765}"
 OLLAMA_URL="${OLLAMA_URL:-http://spark.local:11434}"
+SKIP_BUILD="${SKIP_BUILD:-0}"
+PUSH_GRAVEL_STORE="${PUSH_GRAVEL_STORE:-0}"
 
-# ---- host directories -----------------------------------------------------
-echo ">> ensuring host data directories under $DATA_DIR (sudo may prompt)"
-sudo mkdir -p \
-    "$DATA_DIR"/raw \
-    "$DATA_DIR"/processed \
-    "$DATA_DIR"/kicad \
-    "$DATA_DIR"/logs \
-    "$DATA_DIR"/vendor
-sudo chown -R "$USER":"$USER" "$DATA_DIR"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+AK_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+GR_DIR="$(cd "$AK_DIR/../gravel" && pwd)"
 
-# ---- code -----------------------------------------------------------------
-if [[ ! -d "$APP_DIR/.git" ]]; then
-    echo ">> cloning $REPO_URL into $APP_DIR"
-    git clone "$REPO_URL" "$APP_DIR"
-else
-    echo ">> updating $APP_DIR"
-    git -C "$APP_DIR" pull --ff-only
+echo "==> source: $AK_DIR  +  $GR_DIR"
+echo "==> remote: $REMOTE  base=$REMOTE_BASE  data=$DATA_DIR"
+echo
+
+# --------------------------------------------------------------------------
+# 1. Make sure remote dirs exist + data dirs are present.
+# --------------------------------------------------------------------------
+ssh "$REMOTE" "
+  set -euo pipefail
+  mkdir -p \"$REMOTE_BASE/amiga_knowledge\" \"$REMOTE_BASE/gravel\"
+  if [[ ! -d $DATA_DIR ]]; then
+    echo '>> creating data dirs (sudo)'
+    sudo mkdir -p $DATA_DIR/raw $DATA_DIR/processed $DATA_DIR/kicad \
+                  $DATA_DIR/logs $DATA_DIR/vendor $DATA_DIR/gravel_store
+    sudo chown -R \"\$USER:\$USER\" $DATA_DIR
+  else
+    mkdir -p $DATA_DIR/gravel_store 2>/dev/null || \
+      sudo mkdir -p $DATA_DIR/gravel_store && sudo chown -R \"\$USER:\$USER\" $DATA_DIR/gravel_store
+  fi
+"
+
+# --------------------------------------------------------------------------
+# 2. Push amiga_knowledge (exclude large/local-only dirs).
+# --------------------------------------------------------------------------
+echo "==> rsync amiga_knowledge"
+rsync -azh --delete --info=stats1 \
+  --exclude '.git/' \
+  --exclude '__pycache__/' \
+  --exclude '*.pyc' \
+  --exclude '.venv/' \
+  --exclude '.pytest_cache/' \
+  --exclude 'raw/' \
+  --exclude 'processed/' \
+  --exclude 'logs/' \
+  --exclude 'kicad/*' \
+  --include 'kicad/_inventory.py' \
+  --include 'kicad/_build_svg_cache.py' \
+  --include 'kicad/.gitkeep' \
+  --exclude 'viewer/vendor/' \
+  --exclude '.DS_Store' \
+  --exclude 'node_modules/' \
+  "$AK_DIR/" "$REMOTE:$REMOTE_BASE/amiga_knowledge/"
+
+# --------------------------------------------------------------------------
+# 3. Push gravel (exclude build artefacts).
+# --------------------------------------------------------------------------
+echo "==> rsync gravel"
+rsync -azh --delete --info=stats1 \
+  --exclude '.git/' \
+  --exclude 'target/' \
+  --exclude '.DS_Store' \
+  --exclude 'scratch/' \
+  --exclude 'example-store/' \
+  "$GR_DIR/" "$REMOTE:$REMOTE_BASE/gravel/"
+
+# --------------------------------------------------------------------------
+# 4. Optionally ship the pre-populated gravel store so the remote doesn't
+#    have to re-embed every document over Ollama.
+# --------------------------------------------------------------------------
+if [[ "$PUSH_GRAVEL_STORE" == "1" ]]; then
+  echo "==> shipping pre-populated gravel_store + embeddings_cache"
+  rsync -azh --info=stats1 \
+    "$AK_DIR/processed/gravel_store/" "$REMOTE:$DATA_DIR/gravel_store/"
+  if [[ -d "$AK_DIR/processed/embeddings_cache" ]]; then
+    ssh "$REMOTE" "mkdir -p $DATA_DIR/processed/embeddings_cache"
+    rsync -azh --info=stats1 \
+      "$AK_DIR/processed/embeddings_cache/" "$REMOTE:$DATA_DIR/processed/embeddings_cache/"
+  fi
 fi
-cd "$APP_DIR"
 
-# ---- env ------------------------------------------------------------------
-if [[ ! -f .env ]]; then
-    echo ">> seeding .env from .env.example"
+# --------------------------------------------------------------------------
+# 5. Seed .env on the remote (don't clobber existing).
+# --------------------------------------------------------------------------
+ssh "$REMOTE" "
+  set -euo pipefail
+  cd $REMOTE_BASE/amiga_knowledge
+  if [[ ! -f .env ]]; then
+    echo '>> seeding .env from .env.example'
     cp .env.example .env
-    # Patch the defaults with the host-specific values supplied above.
-    sed -i.bak "s|^DATA_DIR=.*|DATA_DIR=$DATA_DIR|"   .env && rm -f .env.bak
-    sed -i.bak "s|^BIND_ADDR=.*|BIND_ADDR=$BIND_ADDR|" .env && rm -f .env.bak
-    sed -i.bak "s|^BIND_PORT=.*|BIND_PORT=$BIND_PORT|" .env && rm -f .env.bak
-    sed -i.bak "s|^OLLAMA_URL=.*|OLLAMA_URL=$OLLAMA_URL|" .env && rm -f .env.bak
+    sed -i.bak \"s|^DATA_DIR=.*|DATA_DIR=$DATA_DIR|\"      .env && rm -f .env.bak
+    sed -i.bak \"s|^BIND_ADDR=.*|BIND_ADDR=$BIND_ADDR|\"   .env && rm -f .env.bak
+    sed -i.bak \"s|^BIND_PORT=.*|BIND_PORT=$BIND_PORT|\"   .env && rm -f .env.bak
+    sed -i.bak \"s|^OLLAMA_URL=.*|OLLAMA_URL=$OLLAMA_URL|\" .env && rm -f .env.bak
+  fi
+  echo '>> .env (filtered):'
+  grep -vE '^#|^\$' .env
+"
+
+# --------------------------------------------------------------------------
+# 6. Build + start (unless SKIP_BUILD=1).
+# --------------------------------------------------------------------------
+if [[ "$SKIP_BUILD" == "1" ]]; then
+  echo "==> SKIP_BUILD=1 → docker compose up -d (no build)"
+  ssh "$REMOTE" "cd $REMOTE_BASE/amiga_knowledge && docker compose up -d gravel web"
+else
+  echo "==> docker compose build (gravel + web)"
+  ssh "$REMOTE" "cd $REMOTE_BASE/amiga_knowledge && docker compose build gravel web"
+  echo "==> docker compose up -d gravel web"
+  ssh "$REMOTE" "cd $REMOTE_BASE/amiga_knowledge && docker compose up -d gravel web"
 fi
-cat .env | grep -vE '^#|^$'
 
-# ---- build + setup --------------------------------------------------------
-echo ">> docker compose build"
-docker compose build
+# --------------------------------------------------------------------------
+# 7. Verify.
+# --------------------------------------------------------------------------
+echo "==> verifying"
+sleep 5
+ssh "$REMOTE" "
+  set -e
+  echo '--- containers ---'
+  docker compose -f $REMOTE_BASE/amiga_knowledge/docker-compose.yml ps
+  echo
+  echo '--- gravel /v1/stats ---'
+  curl -fsS http://127.0.0.1:8766/v1/stats || echo 'gravel not reachable'
+  echo
+  echo
+  echo '--- boingtrace /api/llm/health ---'
+  curl -fsS http://$BIND_ADDR:$BIND_PORT/api/llm/health || echo 'boingtrace not reachable'
+"
 
-echo ">> docker compose run --rm setup (this is the long step on first run)"
-docker compose run --rm setup
+cat <<EOF
 
-echo ">> docker compose up -d web"
-docker compose up -d web
+==> done.
 
-# ---- verify ---------------------------------------------------------------
-sleep 3
-for i in 1 2 3 4 5; do
-    if curl -fsS "http://$BIND_ADDR:$BIND_PORT/api/stats" > /dev/null 2>&1; then
-        echo
-        echo ">> service is up at http://$BIND_ADDR:$BIND_PORT/viewer/"
-        curl -fsS "http://$BIND_ADDR:$BIND_PORT/api/stats" | head -c 400; echo
-        exit 0
-    fi
-    echo "  ...waiting for server ($i/5)"
-    sleep 2
-done
-echo ">> WARNING: server didn't respond on $BIND_ADDR:$BIND_PORT within 10s"
-docker compose logs --tail=40 web
-exit 1
+If the gravel store is empty (Chip: 0 etc.), run the ingest on the remote:
+  ssh $REMOTE
+  cd $REMOTE_BASE/amiga_knowledge
+  GRAVEL_URL=http://127.0.0.1:8766 python3 -m ingest.all
+
+Or, re-run this script with PUSH_GRAVEL_STORE=1 to ship the local store.
+
+The graph UI:
+  http://$BIND_ADDR:$BIND_PORT/viewer/admin-graph.html  (admin only)
+The user-facing Graph tab:
+  http://$BIND_ADDR:$BIND_PORT/viewer/board.html?board=...  → Graph tab
+EOF

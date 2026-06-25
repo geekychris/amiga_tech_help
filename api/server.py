@@ -245,6 +245,65 @@ import urllib.error as _urlerr
 GRAVEL_URL = _os.environ.get("GRAVEL_URL", "http://127.0.0.1:8766")
 
 
+_GRAVEL_USER_READ_PATHS = {
+    "v1/schema", "v1/stats", "v1/query",
+}
+
+
+def _is_user_gravel_read(method: str, rest: str) -> bool:
+    """Whitelist for the non-admin Gravel proxy: only safe reads."""
+    if method == "GET":
+        if rest in _GRAVEL_USER_READ_PATHS:
+            return True
+        if rest.startswith("v1/node/") or rest.startswith("v1/node-by-key/") \
+                or rest.startswith("v1/nodes-of-type/") or rest.startswith("v1/neighbors/"):
+            return True
+        return False
+    if method == "POST" and rest == "v1/query":
+        return True
+    return False
+
+
+async def _proxy_gravel(request: Request, rest: str) -> Response:
+    upstream = GRAVEL_URL.rstrip("/") + "/" + rest
+    if request.url.query:
+        upstream += "?" + request.url.query
+    body = await request.body()
+    req = _urlreq.Request(
+        upstream,
+        data=body if body else None,
+        method=request.method,
+    )
+    ct = request.headers.get("content-type")
+    if ct:
+        req.add_header("Content-Type", ct)
+    try:
+        with _urlreq.urlopen(req, timeout=30) as resp:
+            return Response(
+                content=resp.read(),
+                status_code=resp.status,
+                media_type=resp.headers.get("content-type", "application/octet-stream"),
+            )
+    except _urlerr.HTTPError as e:
+        return Response(content=e.read(), status_code=e.code,
+                        media_type=e.headers.get("content-type", "text/plain"))
+    except Exception as e:
+        return JSONResponse({"error": f"gravel-server unreachable: {e}"}, status_code=502)
+
+
+@app.api_route(
+    "/api/gravel/{rest:path}",
+    methods=["GET", "POST", "OPTIONS"],
+)
+async def gravel_proxy_readonly(request: Request, rest: str):
+    """Non-admin Gravel proxy. Reads only; writes go to /api/admin/gravel/."""
+    if request.method == "OPTIONS":
+        return Response(status_code=204)
+    if not _is_user_gravel_read(request.method, rest):
+        raise HTTPException(403, "this gravel route is admin-only")
+    return await _proxy_gravel(request, rest)
+
+
 @app.api_route(
     "/api/admin/gravel/{rest:path}",
     methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
@@ -257,32 +316,7 @@ async def admin_gravel_proxy(request: Request, rest: str):
     `fetch('/api/admin/gravel/v1/...')` without CORS or a second login.
     """
     require_admin(request)
-    upstream = GRAVEL_URL.rstrip("/") + "/" + rest
-    if request.url.query:
-        upstream += "?" + request.url.query
-    body = await request.body()
-    req = _urlreq.Request(
-        upstream,
-        data=body if body else None,
-        method=request.method,
-    )
-    # Forward Content-Type; skip Host / Cookie / auth.
-    ct = request.headers.get("content-type")
-    if ct:
-        req.add_header("Content-Type", ct)
-    try:
-        with _urlreq.urlopen(req, timeout=30) as resp:
-            data = resp.read()
-            return Response(
-                content=data,
-                status_code=resp.status,
-                media_type=resp.headers.get("content-type", "application/octet-stream"),
-            )
-    except _urlerr.HTTPError as e:
-        return Response(content=e.read(), status_code=e.code,
-                        media_type=e.headers.get("content-type", "text/plain"))
-    except Exception as e:
-        return JSONResponse({"error": f"gravel-server unreachable: {e}"}, status_code=502)
+    return await _proxy_gravel(request, rest)
 
 
 class CreateUserBody(BaseModel):

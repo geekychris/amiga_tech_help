@@ -150,6 +150,7 @@
     <button data-tab="ask"    class="active">Ask AI</button>
     <button data-tab="lookup">Lookup</button>
     <button data-tab="filter">Search</button>
+    <button data-tab="graph">Graph</button>
   </div>
 
   <!-- Tab: Ask (LLM-powered symptom advisor) -->
@@ -188,6 +189,9 @@
 
   <!-- Tab: Filter (parametric multi-field AND search — no LLM, no embeddings) -->
   <div class="tab-pane" id="tab-filter"></div>
+
+  <!-- Tab: Graph (Gravel knowledge graph search + 1-hop traversal) -->
+  <div class="tab-pane" id="tab-graph"></div>
 
 </aside>
 
@@ -616,6 +620,13 @@
         panInCurrentView: jumpToRefdes,
       });
     }
+    if (window.AmigaGraph) {
+      AmigaGraph.init({
+        root: document.getElementById('tab-graph'),
+        modelCode,
+        panInCurrentView: jumpToRefdes,
+      });
+    }
   }
   initAsk();
 </script>
@@ -626,6 +637,7 @@
 <script src="./annotations.js"></script>
 <script src="./ask-tab.js"></script>
 <script src="./filter-tab.js"></script>
+<script src="./graph-tab.js"></script>
 <script type="module" src="./vendor/kicanvas.js"></script>
 
 <script src="./auth-bar.js"></script>

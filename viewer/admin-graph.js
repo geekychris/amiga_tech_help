@@ -16,8 +16,9 @@ const PALETTE = [
 const state = {
   schema:    null,
   cy:        null,
-  byType:    {},   // typeName -> color
-  edgeColor: {},   // edgeTypeName -> color
+  byType:    {},          // typeName -> color
+  edgeColor: {},          // edgeTypeName -> color
+  hiddenTypes: new Set(), // node types currently hidden
 };
 
 async function api(path, opts) {
@@ -54,12 +55,51 @@ async function loadSchema() {
   populateTextFields();
   typeSel.addEventListener("change", populateTextFields);
 
-  // Legend.
+  // Legend — rows are clickable to toggle visibility of that type.
+  renderLegend();
+}
+
+function renderLegend() {
   const legend = document.getElementById("legend");
-  legend.innerHTML = "<div><strong>Nodes</strong></div>" +
-    s.node_types.map((nt) =>
-      `<div class="row"><span class="swatch" style="background:${state.byType[nt.name]}"></span>${nt.name}</div>`
-    ).join("");
+  legend.innerHTML =
+    `<div><strong>Nodes</strong> <span class="muted">(click to hide/show)</span></div>` +
+    state.schema.node_types.map((nt) => {
+      const hidden = state.hiddenTypes.has(nt.name);
+      const opacity = hidden ? 0.35 : 1.0;
+      return `<div class="row legend-row" data-type="${nt.name}" style="opacity:${opacity}; cursor:pointer">` +
+        `<span class="swatch" style="background:${state.byType[nt.name]}"></span>` +
+        `<span>${nt.name}</span>` +
+        (hidden ? `<span class="muted small" style="margin-left:auto">hidden</span>` : "") +
+        `</div>`;
+    }).join("");
+  legend.querySelectorAll(".legend-row").forEach((row) => {
+    row.addEventListener("click", () => toggleTypeVisibility(row.dataset.type));
+  });
+}
+
+function toggleTypeVisibility(typeName) {
+  if (state.hiddenTypes.has(typeName)) {
+    state.hiddenTypes.delete(typeName);
+  } else {
+    state.hiddenTypes.add(typeName);
+  }
+  applyVisibility();
+  renderLegend();
+  updateCount();
+}
+
+function applyVisibility() {
+  // Style-driven so we can unhide later without re-fetching.
+  state.cy.nodes().forEach((n) => {
+    const hide = state.hiddenTypes.has(n.data("ty"));
+    n.style("display", hide ? "none" : "element");
+  });
+  // Hide edges whose endpoints are hidden.
+  state.cy.edges().forEach((e) => {
+    const src = e.source().style("display");
+    const tgt = e.target().style("display");
+    e.style("display", (src === "none" || tgt === "none") ? "none" : "element");
+  });
 }
 
 function populateTextFields() {
@@ -87,6 +127,19 @@ async function loadStats() {
     document.getElementById("stats").textContent = parts || "(empty store)";
   } catch (e) {
     document.getElementById("stats").textContent = "stats: " + e.message;
+  }
+}
+
+function updateCount() {
+  const visN = state.cy.nodes().filter((n) => n.style("display") !== "none").length;
+  const visE = state.cy.edges().filter((e) => e.style("display") !== "none").length;
+  const totN = state.cy.nodes().length;
+  const totE = state.cy.edges().length;
+  const el = document.getElementById("stats");
+  if (el) {
+    const base = el.dataset.base || el.textContent;
+    if (!el.dataset.base) el.dataset.base = base;
+    el.textContent = `${base} · in-graph: ${visN}/${totN} nodes, ${visE}/${totE} edges`;
   }
 }
 
@@ -141,6 +194,7 @@ function initCy() {
   });
   state.cy.on("tap", "node", (evt) => onNodeTap(evt.target));
   state.cy.on("tap", "edge", (evt) => onEdgeTap(evt.target));
+  state.cy.on("add remove", () => updateCount());
 }
 
 function nodeLabel(rec) {
@@ -301,6 +355,63 @@ document.getElementById("run").addEventListener("click", () => {
 });
 document.getElementById("clear").addEventListener("click", () => {
   state.cy.elements().remove();
+  updateCount();
+});
+
+// ---- trim controls ----
+
+document.getElementById("remove-selected").addEventListener("click", () => {
+  const sel = state.cy.$(":selected");
+  if (!sel.length) {
+    document.getElementById("detail").textContent = "Nothing selected. Click a node first.";
+    return;
+  }
+  sel.remove();          // removes the nodes AND their incident edges
+  updateCount();
+});
+
+document.getElementById("remove-type").addEventListener("click", () => {
+  const sel = state.cy.$("node:selected");
+  if (!sel.length) {
+    document.getElementById("detail").textContent = "Select a node of the type you want to drop.";
+    return;
+  }
+  const types = new Set(sel.map((n) => n.data("ty")));
+  state.cy.nodes().filter((n) => types.has(n.data("ty"))).remove();
+  updateCount();
+});
+
+document.getElementById("isolate").addEventListener("click", () => {
+  const sel = state.cy.$("node:selected");
+  if (!sel.length) {
+    document.getElementById("detail").textContent = "Select one or more nodes first.";
+    return;
+  }
+  const keep = sel.union(sel.connectedEdges()).union(sel.neighborhood());
+  state.cy.elements().difference(keep).remove();
+  updateCount();
+});
+
+document.getElementById("unhide-all").addEventListener("click", () => {
+  state.hiddenTypes.clear();
+  applyVisibility();
+  renderLegend();
+  updateCount();
+});
+
+// Delete key removes the selection (same as the Remove selected button).
+document.addEventListener("keydown", (e) => {
+  const target = e.target;
+  const tag = (target && target.tagName) || "";
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  if (e.key === "Delete" || e.key === "Backspace") {
+    const sel = state.cy.$(":selected");
+    if (sel.length) {
+      sel.remove();
+      updateCount();
+      e.preventDefault();
+    }
+  }
 });
 
 (async () => {
