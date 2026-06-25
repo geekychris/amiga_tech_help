@@ -64,6 +64,7 @@ ssh "$REMOTE" "
 
 # --------------------------------------------------------------------------
 # 2. Push amiga_knowledge (exclude large/local-only dirs).
+#    .env is host-specific config — never delete or overwrite it.
 # --------------------------------------------------------------------------
 echo "==> rsync amiga_knowledge"
 rsync -azh --delete --stats \
@@ -72,6 +73,9 @@ rsync -azh --delete --stats \
   --exclude '*.pyc' \
   --exclude '.venv/' \
   --exclude '.pytest_cache/' \
+  --exclude '.env' \
+  --exclude '.env.*' \
+  --include '.env.example' \
   --exclude 'raw/' \
   --exclude 'processed/' \
   --exclude 'logs/' \

@@ -150,19 +150,49 @@ window.AmigaGraph = (function () {
         return;
       }
       for (const h of hits) {
-        results.appendChild(renderHitCard(h));
+        appendNodeCard(h.node, { score: h.score });
       }
     }
 
-    function renderHitCard(h) {
+    // Track which node IDs are already rendered so we don't duplicate
+    // when the user clicks a neighbour that's already shown.
+    const cardsByNodeId = new Map();
+
+    function appendNodeCard(node, opts) {
+      opts = opts || {};
+      const id = node.id;
+      if (cardsByNodeId.has(id)) {
+        const existing = cardsByNodeId.get(id);
+        flashHighlight(existing);
+        existing.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        return existing;
+      }
+      const card = renderNodeCard(node, opts);
+      cardsByNodeId.set(id, card);
+      results.appendChild(card);
+      if (opts.scroll) {
+        card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        flashHighlight(card);
+      }
+      return card;
+    }
+
+    function flashHighlight(el) {
+      const prev = el.style.boxShadow;
+      el.style.boxShadow = '0 0 0 2px #4cc6e0';
+      setTimeout(() => { el.style.boxShadow = prev; }, 700);
+    }
+
+    function renderNodeCard(node, opts) {
+      opts = opts || {};
       const card = document.createElement('div');
       card.className = 'g-card';
-      card.style.cssText = 'border:1px solid #2a2a2a; border-radius:4px; padding:8px; margin-bottom:6px; background:#161821;';
-      const ty = schema.node_types[h.node.type_id].name;
-      const f = h.node.fields;
-      const title = f.label || f.title || f.name || f.key || ('#' + h.node.id);
+      card.style.cssText = 'border:1px solid #2a2a2a; border-radius:4px; padding:8px; margin-bottom:6px; background:#161821; transition: box-shadow 0.3s;';
+      const ty = schema.node_types[node.type_id].name;
+      const f = node.fields;
+      const title = f.label || f.title || f.name || f.key || ('#' + node.id);
       const subtitle = ty + ' · ' + (f.key || '');
-      const score = (typeof h.score === 'number') ? h.score.toFixed(2) : '';
+      const score = (typeof opts.score === 'number') ? opts.score.toFixed(2) : '';
       card.innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:baseline;">
           <strong style="color:#cdd;">${esc(title)}</strong>
@@ -171,10 +201,11 @@ window.AmigaGraph = (function () {
         <div style="font-size:11px; color:#888; margin-top:2px;">${esc(subtitle)}</div>
         ${f.description ? `<div style="font-size:12px; color:#aaa; margin-top:6px;">${esc(stripText(f.description, 280))}</div>` : ''}
         ${f.text ? `<div style="font-size:12px; color:#aaa; margin-top:6px;">${esc(stripText(f.text, 280))}</div>` : ''}
-        <div style="display:flex; gap:6px; margin-top:8px;">
+        <div style="display:flex; gap:6px; margin-top:8px; flex-wrap:wrap;">
           <button class="g-expand" style="font-size:11px;">show neighbours</button>
           ${ty === 'RefdesSlot' && f.refdes && panInCurrentView ?
             `<button class="g-pan" data-refdes="${esc(f.refdes)}" style="font-size:11px;">📍 on board</button>` : ''}
+          <button class="g-remove" style="font-size:11px; margin-left:auto;" title="remove this card">✕</button>
         </div>
         <div class="g-nb" style="margin-top:8px; display:none;"></div>
       `;
@@ -188,16 +219,13 @@ window.AmigaGraph = (function () {
         }
         expand.textContent = 'loading…';
         try {
-          const nb = await api(`/neighbors/${h.node.id}`);
+          const nb = await api(`/neighbors/${node.id}`);
           nbBox.innerHTML = renderNeighbours(nb);
           nbBox.style.display = 'block';
           expand.textContent = 'hide neighbours';
-          // Wire up jump buttons inside the neighbours block.
-          nbBox.querySelectorAll('.g-pan').forEach((btn) => {
-            btn.addEventListener('click', () => {
-              if (panInCurrentView) panInCurrentView(btn.dataset.refdes);
-            });
-          });
+          // Resolve the #id placeholders inside THIS block to labels,
+          // and wire every entry to expand-on-click.
+          await resolveOthers(nbBox);
         } catch (err) {
           nbBox.innerHTML = `<div class="placeholder">error: ${esc(err.message)}</div>`;
           nbBox.style.display = 'block';
@@ -210,62 +238,60 @@ window.AmigaGraph = (function () {
           panInCurrentView(panBtn.dataset.refdes);
         });
       }
+      card.querySelector('.g-remove').addEventListener('click', () => {
+        cardsByNodeId.delete(node.id);
+        card.remove();
+      });
       return card;
     }
 
     function renderNeighbours(nb) {
       const rows = [];
-      const both = { ...nb.out };
-      for (const [k, v] of Object.entries(nb.in)) {
-        if (!both[k]) both[k] = [];
-        both[k] = [...both[k], ...v];
-      }
-      if (!Object.keys(both).length) {
+      const out = nb.out || {}, ins = nb.in || {};
+      const keys = new Set([...Object.keys(out), ...Object.keys(ins)]);
+      if (!keys.size) {
         return '<div class="placeholder" style="font-size:12px;">no neighbours</div>';
       }
-      for (const [edgeTy, edges] of Object.entries(both)) {
-        const items = edges.map(([edge, otherId]) => {
-          // We don't have the other node's payload here; mark it for
-          // an on-click lookup.
-          return `<span class="g-other" data-id="${otherId}" style="cursor:pointer; color:#9cf;">#${otherId}</span>`;
-        }).join(', ');
-        rows.push(`<div style="font-size:12px; margin-bottom:4px;"><span style="color:#888;">${esc(edgeTy)}:</span> ${items}</div>`);
+      for (const edgeTy of keys) {
+        const segs = [];
+        for (const [edge, otherId] of (out[edgeTy] || [])) {
+          segs.push(`<span class="g-other" data-id="${otherId}" data-dir="out" title="click to expand" style="cursor:pointer; color:#9cf;">→ #${otherId}</span>`);
+        }
+        for (const [edge, otherId] of (ins[edgeTy] || [])) {
+          segs.push(`<span class="g-other" data-id="${otherId}" data-dir="in"  title="click to expand" style="cursor:pointer; color:#9cf;">← #${otherId}</span>`);
+        }
+        rows.push(`<div style="font-size:12px; margin-bottom:4px;"><span style="color:#888;">${esc(edgeTy)}:</span> ${segs.join(', ')}</div>`);
       }
-      // Replace #ids with labels once we've resolved them.
-      const html = rows.join('');
-      // Async: resolve each #id to a label via /node/:id, then patch.
-      setTimeout(() => resolveOthers(), 0);
-      return html;
+      return rows.join('');
     }
 
-    async function resolveOthers() {
-      const seen = new Map();
-      const spans = results.querySelectorAll('.g-other');
+    // Resolve `#<id>` placeholders inside a freshly-rendered
+    // neighbours block to (label, type), and wire every span so a
+    // click appends that node as its own card.
+    async function resolveOthers(root) {
+      root = root || results;
+      const seen = new Map(); // id -> {display, node}
+      const spans = root.querySelectorAll('.g-other');
       for (const span of spans) {
-        const id = span.dataset.id;
-        if (seen.has(id)) {
-          span.textContent = seen.get(id);
-          continue;
-        }
-        try {
-          const n = await api(`/node/${id}`);
-          const f = n.fields || {};
-          const label = f.label || f.title || f.name || f.key || ('#' + id);
-          const ty = schema.node_types[n.type_id].name;
-          const display = `${label} (${ty})`;
-          seen.set(id, display);
-          span.textContent = display;
-          if (ty === 'RefdesSlot' && f.refdes) {
-            span.title = 'click to pan on board';
-            span.classList.add('g-pan');
-            span.dataset.refdes = f.refdes;
-            span.addEventListener('click', () => {
-              if (panInCurrentView) panInCurrentView(f.refdes);
-            });
+        const id = parseInt(span.dataset.id, 10);
+        let info = seen.get(id);
+        if (!info) {
+          try {
+            const n = await api(`/node/${id}`);
+            const f = n.fields || {};
+            const label = f.label || f.title || f.name || f.key || ('#' + id);
+            const ty = schema.node_types[n.type_id].name;
+            info = { node: n, display: `${label} (${ty})` };
+            seen.set(id, info);
+          } catch (_) {
+            continue;
           }
-        } catch (_) {
-          /* leave the #id alone */
         }
+        const dir = span.dataset.dir === 'in' ? '← ' : '→ ';
+        span.textContent = dir + info.display;
+        span.addEventListener('click', () => {
+          appendNodeCard(info.node, { scroll: true });
+        });
       }
     }
   }
