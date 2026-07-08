@@ -29,6 +29,7 @@ from .db import connect, connect_auth, DB_PATH
 from .advise import advise
 from . import annotations as anno
 from . import auth as auth_mod
+from . import llm as llm_mod
 from . import llm_log as llm_log_mod
 from . import feedback as feedback_mod
 from . import board_images as board_images_mod
@@ -176,6 +177,14 @@ def auth_login(response: Response, username: str = Form(...), password: str = Fo
         raise HTTPException(401, "invalid username or password")
     if not user.get("is_active"):
         raise HTTPException(403, "account disabled")
+    # Transparent bcrypt downgrade: if the stored hash is at a higher
+    # cost than the current default, rehash it now that we have the
+    # plaintext. Next login will be ~4x faster.
+    if auth_mod.needs_rehash(user["password_hash"]):
+        try:
+            auth_mod.rehash_password(user["id"], password)
+        except Exception as e:
+            log.warning("bcrypt rehash failed for uid=%s: %s", user["id"], e)
     exp = int(_time.time()) + auth_mod.COOKIE_MAX_AGE
     cookie = auth_mod.make_cookie(user["id"], exp)
     response.set_cookie(auth_mod.COOKIE_NAME, cookie,
@@ -1729,6 +1738,14 @@ def _telemetry_for(request: Request) -> dict:
     }
 
 
+def _require_llm_reachable() -> None:
+    """Raise 503 fast if Ollama isn't reachable. Otherwise advise() would
+    block up to CHAT_TIMEOUT_S (10 minutes) when spark is offline."""
+    err = llm_mod.reachability_error()
+    if err:
+        raise HTTPException(503, f"AI service unavailable: {err}")
+
+
 @app.post("/api/advise")
 def post_advise(request: Request, body: AdviseBody) -> dict:
     """Symptom-to-checks: hybrid retrieval + local LLM with jump-targets.
@@ -1738,6 +1755,7 @@ def post_advise(request: Request, body: AdviseBody) -> dict:
     """
     if not body.query or len(body.query) < 3:
         raise HTTPException(400, "query is required (min 3 chars)")
+    _require_llm_reachable()
     return advise(
         body.query,
         model_override=body.model,
@@ -1756,6 +1774,7 @@ def get_advise(
     k_retrieve: int = 6,
 ) -> dict:
     """GET convenience wrapper for browser-based testing."""
+    _require_llm_reachable()
     return advise(q, model_override=model, chat_model=chat_model,
                   k_retrieve=k_retrieve, **_telemetry_for(request))
 
