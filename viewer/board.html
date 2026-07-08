@@ -200,8 +200,35 @@
   const params = new URLSearchParams(location.search);
   const board = params.get('board') || 'amiga2000-rev6.2';
   const file  = params.get('pcb')   || 'amiga2000.kicad_pcb';
-  document.getElementById('kc').setAttribute('src', `../kicad/${board}/${file}`);
   document.getElementById('title').textContent = board;
+
+  // Preflight: if the PCB isn't KiCanvas-renderable (KiCad 5 legacy sexpr,
+  // some corrupt formats) the canvas would just render as an empty blue
+  // rectangle. Redirect to the pre-rendered SVG viewer instead so the
+  // user sees the board rather than a mystery. We do this BEFORE setting
+  // <kicanvas-embed src=…> so KiCanvas never even tries.
+  (async () => {
+    try {
+      const r = await fetch(`/api/board-source/${encodeURIComponent(board)}`);
+      if (!r.ok) throw new Error(`board-source HTTP ${r.status}`);
+      const d = await r.json();
+      const pcb = (d.pcbs || []).find(p => p.name === file) || (d.pcbs || [])[0];
+      if (pcb && pcb.renderer && pcb.renderer !== 'kicanvas-webgl') {
+        // Preserve refdes so deep-links from Ask AI etc. still work.
+        const rd = params.get('refdes');
+        const target = `./board-svg.html?board=${encodeURIComponent(board)}`
+                     + `&view=top`
+                     + (rd ? `&refdes=${encodeURIComponent(rd)}` : '');
+        location.replace(target);
+        return;
+      }
+    } catch (e) {
+      // If the metadata fetch fails, fall through and let KiCanvas try —
+      // no worse than the previous behaviour.
+      console.warn('[board] preflight failed, loading KiCanvas anyway:', e);
+    }
+    document.getElementById('kc').setAttribute('src', `../kicad/${board}/${file}`);
+  })();
 
   // ---- "Photo view" link in the header — reveals only when a calibrated
   //      photo exists for this board. Cheap probe: GET /api/board-images/<b>.
