@@ -291,6 +291,12 @@
   let info = null;                  // pcb-info data
   let parts = null;                 // parts.json data (dict comp[refdes])
   let layerData = {};               // {layer_name: {paths, flashes}}
+  // Bounding box of the actual layer geometry (in NetScope-native pixel
+  // coords). Populated once all layers are loaded and used by fitView /
+  // the on-canvas outline. pcb_left/pcb_top from pcb-info doesn't always
+  // agree with where the layer paths actually sit (cd32r3 layer TOP goes
+  // out to x=3369 while pcb_width*dpi=2350), so we always trust the data.
+  let layerBounds = null;           // {minX, minY, maxX, maxY}
   let chipToRefdes = {};            // {Paula: 'U400', Lisa: 'U450', ...}
 
   // Per-board parts→layer alignment, persisted in localStorage so each
@@ -302,22 +308,52 @@
   //   dx     — px offset added to parts x (positive = move right)
   //   dy     — px offset added to parts y AFTER flip (positive = move down)
   const CALIB_KEY = `amiga.netscope.calib.${boardId}`;
-  // Universal default — empirically (-150, +150) with Y-flipped aligns
-  // the overlay reasonably across every NetScope board we've tested.
-  // Individual boards can override via the 🎯 align panel; saved values
-  // take precedence.
-  const DEFAULT_CALIB = { flipY: true, dx: -150, dy: 150 };
+  // Universal fallback used only when pcb-info isn't loaded yet (early
+  // paint before Promise.all resolves).
+  const DEFAULT_CALIB = { flipY: true, dx: 0, dy: 0 };
+  // Board-specific overrides, verified by measuring the median distance
+  // from part pins to the nearest drill flash on that board. The
+  // computed pcb-info default gets most boards within ~20px of a drill
+  // (below 3mm); overrides here are for boards where a hand-tune
+  // measurably beats the formula.
+  const NETSCOPE_CALIB = {
+    "a1200r1d1": { flipY: true, dx: -143, dy: 154 },
+    "a2386":     { flipY: true, dx:  -97, dy:  95 },
+    "a500r8a":   { flipY: true, dx: -150, dy: 152 },
+    "a4ktr4":    { flipY: true, dx: -100, dy: 153 },
+    "cd32r3":    { flipY: true, dx: -144, dy: 454 },
+  };
+  // Empirically, parts.x/parts.y are in inches from BOARD top-left
+  // (board area includes pcb_left/pcb_top margins). Layer paths are in
+  // pixels from PCB top-left with Y-up (gerber-like). Correct transform:
+  //   x_screen = (parts.x - pcb_left) * dpi
+  //   y_screen = (pcb_height - parts.y) * dpi + pcb_top * dpi
+  // ⇒ DEFAULT: dx = -pcb_left*dpi, dy = pcb_top*dpi, flipY = true.
+  // Nested this way so we can compute defaults from pcb-info after load.
+  function computedDefaultCalib() {
+    if (!info) return DEFAULT_CALIB;
+    const dpi = info.dpi || 200;
+    return {
+      flipY: true,
+      dx: -parseFloat(info.pcb_left || 0) * dpi,
+      dy:  parseFloat(info.pcb_top  || 0) * dpi,
+    };
+  }
+  function boardDefaults() {
+    return { ...computedDefaultCalib(), ...(NETSCOPE_CALIB[boardId] || {}) };
+  }
   function loadCalib() {
     try {
       const raw = localStorage.getItem(CALIB_KEY);
-      if (!raw) return { ...DEFAULT_CALIB };
+      const base = boardDefaults();
+      if (!raw) return base;
       const v = JSON.parse(raw);
       return {
-        flipY: 'flipY' in v ? !!v.flipY : DEFAULT_CALIB.flipY,
-        dx:    'dx' in v ? Number(v.dx) : DEFAULT_CALIB.dx,
-        dy:    'dy' in v ? Number(v.dy) : DEFAULT_CALIB.dy,
+        flipY: 'flipY' in v ? !!v.flipY : base.flipY,
+        dx:    'dx' in v ? Number(v.dx) : base.dx,
+        dy:    'dy' in v ? Number(v.dy) : base.dy,
       };
-    } catch (e) { return { ...DEFAULT_CALIB }; }
+    } catch (e) { return boardDefaults(); }
   }
   function saveCalib(c) {
     localStorage.setItem(CALIB_KEY, JSON.stringify(c));
@@ -345,16 +381,62 @@
   // = pcb-unit * scale. The transform is (scale, tx, ty) → screen px.
   let scale = 0.25, tx = 0, ty = 0;
 
+  // Ground truth for where the PCB actually sits on screen: bounding
+  // box of all trace paths. Flashes are excluded — every board's flashes
+  // come back with comp=null and pin=null (amigapcb never populates
+  // those fields), which makes it impossible to tell a legit via from a
+  // canvas fiducial by tags alone; cd32r3 has three fiducials at (-50,y)
+  // and (3369,y) that would inflate bounds to 17" for a 11.75" PCB.
+  // Traces (paths) never extend past the PCB, so path-only bounds are
+  // safe. Component pin coords are re-included below so the fit still
+  // frames edge-mounted parts.
+  function computeLayerBounds() {
+    let minX = +Infinity, minY = +Infinity, maxX = -Infinity, maxY = -Infinity;
+    let saw = false;
+    const mergePt = (x, y) => {
+      if (!isFinite(x) || !isFinite(y)) return;
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+      saw = true;
+    };
+    for (const layer of Object.values(layerData)) {
+      for (const p of (layer.paths || [])) {
+        if (p.start) mergePt(parseFloat(p.start.x), parseFloat(p.start.y));
+        for (const pt of (p.points || [])) mergePt(parseFloat(pt.x), parseFloat(pt.y));
+      }
+    }
+    // Include part-pin positions so a component mounted near the board
+    // edge (past the last trace) isn't hidden off-canvas after fitView.
+    for (const p of partList) {
+      mergePt(p.bx, p.by);
+      mergePt(p.bx + p.bw, p.by + p.bh);
+    }
+    if (!saw) return null;
+    return { minX, minY, maxX, maxY };
+  }
+
   function fitView() {
     if (!info) return;
     const w = pane.clientWidth, h = pane.clientHeight;
     const pad = 24;
-    const dpi = info.dpi || 200;
-    const bw = parseFloat(info.pcb_width)  * dpi;   // board width in native units
-    const bh = parseFloat(info.pcb_height) * dpi;
-    scale = Math.min((w - pad*2) / bw, (h - pad*2) / bh);
-    tx = (w - bw * scale) / 2;
-    ty = (h - bh * scale) / 2;
+    // Prefer the data-driven layer bounds. If layers haven't loaded yet
+    // (first render before Promise.all resolves), fall back to pcb-info.
+    let minX, minY, maxX, maxY;
+    if (layerBounds) {
+      ({ minX, minY, maxX, maxY } = layerBounds);
+    } else {
+      const dpi = info.dpi || 200;
+      minX = 0; minY = 0;
+      maxX = parseFloat(info.pcb_width)  * dpi;
+      maxY = parseFloat(info.pcb_height) * dpi;
+    }
+    const fitW = maxX - minX;
+    const fitH = maxY - minY;
+    scale = Math.min((w - pad*2) / fitW, (h - pad*2) / fitH);
+    tx = (w - fitW * scale) / 2 - minX * scale;
+    ty = (h - fitH * scale) / 2 - minY * scale;
     render();
   }
   function applyTransform() { render(); }
@@ -427,7 +509,7 @@
   document.getElementById('align-flipy').onchange = (e) => { calib.flipY = e.target.checked; applyCalib(); };
   document.getElementById('align-dx').oninput     = (e) => { calib.dx = parseInt(e.target.value, 10); applyCalib(); };
   document.getElementById('align-dy').oninput     = (e) => { calib.dy = parseInt(e.target.value, 10); applyCalib(); };
-  document.getElementById('align-reset').onclick  = () => { calib = { ...DEFAULT_CALIB }; applyCalib(); };
+  document.getElementById('align-reset').onclick  = () => { calib = boardDefaults(); applyCalib(); };
   document.getElementById('align-save').onclick   = () => {
     saveCalib(calib);
     const s = document.getElementById('align-status');
@@ -511,26 +593,32 @@
   function render() {
     if (!info) return;
     resizeCanvas();
-    const dpi = info.dpi || 200;
-    const bw = parseFloat(info.pcb_width)  * dpi;
-    const bh = parseFloat(info.pcb_height) * dpi;
     ctx.fillStyle = '#0d0d0d';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     // Apply transform once, in pcb-native units → screen px. Mirror X when
-    // viewing the bottom so refdes/silk read correctly.
+    // viewing the bottom so refdes/silk read correctly. Mirroring is
+    // around the layer bounds' X centre (2 * midX) so bottom-view keeps
+    // the board visible in the fitted area.
     ctx.save();
     ctx.translate(tx, ty);
     ctx.scale(scale, scale);
-    if (view === 'bot') {
-      ctx.translate(bw, 0);
+    if (view === 'bot' && layerBounds) {
+      ctx.translate(layerBounds.minX + layerBounds.maxX, 0);
       ctx.scale(-1, 1);
     }
 
-    // Board outline
+    // Board outline — drawn at the data-driven bounding box of the
+    // actual layer geometry (see computeLayerBounds()) so it always
+    // frames what's really on the canvas, regardless of whether
+    // pcb-info's pcb_left/pcb_top match reality.
     ctx.strokeStyle = '#444';
     ctx.lineWidth = 1.5 / scale;
-    ctx.strokeRect(0, 0, bw, bh);
+    if (layerBounds) {
+      ctx.strokeRect(layerBounds.minX, layerBounds.minY,
+                     layerBounds.maxX - layerBounds.minX,
+                     layerBounds.maxY - layerBounds.minY);
+    }
 
     // Draw each active layer. Order matters: inner planes & soldermask first
     // (bottom of the stack), then copper, then silkscreen, then drills on top.
@@ -746,12 +834,12 @@
 
   function partAtScreen(mx, my) {
     if (!info || !partList.length) return null;
-    const dpi = info.dpi || 200;
-    const bw = parseFloat(info.pcb_width) * dpi;
-    // Inverse of the current transform.
+    // Inverse of the current transform. Bottom-view mirror must fold
+    // around the same axis render() uses (layerBounds.minX+.maxX), not
+    // pcb_width/2, or hover misses everywhere.
     let nx = (mx - tx) / scale;
     let ny = (my - ty) / scale;
-    if (view === 'bot') nx = bw - nx;
+    if (view === 'bot' && layerBounds) nx = (layerBounds.minX + layerBounds.maxX) - nx;
     const showLayer = view === 'top' ? 'TOP' : 'BOT';
     for (const p of partList) {
       if (p.layer !== showLayer) continue;
@@ -1040,6 +1128,12 @@
       // Match NetScope's structure: each JSON has {code, message, data}.
       const infoDoc = await fetchJSON(`${NETSCOPE}/pcb-info.json`);
       info = infoDoc.data;
+      // Now that pcb-info is loaded, `boardDefaults()` can compute the
+      // per-board defaults from pcb_left/pcb_top. Re-derive calib so a
+      // fresh visit (no localStorage tune, no NETSCOPE_CALIB override)
+      // starts with values that actually align this specific board.
+      // Existing localStorage tunes still win.
+      calib = loadCalib();
       const boardMeta = info.name || {};
       document.getElementById('meta').textContent = boardMeta.name || boardId;
       loadSourceBanner(boardMeta);
@@ -1064,6 +1158,7 @@
           .catch(() => { /* missing layer, ignore */ })
       );
       await Promise.all(fetches);
+      layerBounds = computeLayerBounds();
       fitView();
 
       // Load chip → refdes map for this model so "Paula" → pan to U400.
