@@ -29,7 +29,9 @@ services:
     #     can't reach loopback-only services without reconfiguring ollama.
     #   - uvicorn binds directly to ${BIND_ADDR}:${BIND_PORT} on the host
     #     without docker-side port mapping. Set BIND_ADDR=127.0.0.1 in .env
-    #     for localhost-only, 0.0.0.0 to expose on the LAN.
+    #     for localhost-only, 0.0.0.0 for IPv4 LAN, :: for dual-stack
+    #     (v4 + v6, needed when Avahi is publishing public IPv6 addresses
+    #     — otherwise browsers stall on Happy-Eyeballs fallback).
     network_mode: host
     command:
       - "uvicorn"
