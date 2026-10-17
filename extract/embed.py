@@ -10,6 +10,7 @@ Run AFTER `python -m api.db` rebuilds the knowledge DB:
 """
 from __future__ import annotations
 import json
+import os
 import struct
 import sys
 import urllib.request
@@ -20,8 +21,11 @@ from api.db import connect, DB_PATH
 
 ROOT = Path(__file__).resolve().parent.parent
 
-OLLAMA_URL   = "http://127.0.0.1:11434/api/embeddings"
-EMBED_MODEL  = "nomic-embed-text"
+# Same env vars as api/llm.py so the setup container embeds against the
+# Ollama the server queries (spark.local in docker-compose), not whatever
+# happens to be on the host's loopback.
+OLLAMA_URL   = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/") + "/api/embeddings"
+EMBED_MODEL  = os.environ.get("EMBED_MODEL", "nomic-embed-text")
 EMBED_DIM    = 768
 
 
@@ -80,6 +84,10 @@ def main(_argv: list[str]) -> int:
 
     inserted = 0
     skipped = 0
+    # Commit in small batches rather than one transaction around the whole
+    # loop: a single 13k-row transaction holds the write lock for the entire
+    # run, so the live server gets "database is locked" on every read, and
+    # an interrupted run loses everything it embedded.
     with conn:
         for r in rows:
             existing = conn.execute(
@@ -99,7 +107,8 @@ def main(_argv: list[str]) -> int:
                 (r["id"], EMBED_MODEL, _pack(vec)),
             )
             inserted += 1
-            if inserted % 10 == 0:
+            if inserted % 50 == 0:
+                conn.commit()
                 print(f"  embedded {inserted}/{len(rows) - skipped}")
 
     print(f"done. inserted={inserted}, skipped={skipped}")

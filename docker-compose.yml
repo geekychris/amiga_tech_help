@@ -61,7 +61,7 @@ services:
       - ${DATA_DIR:-/srv/amiga}/logs:/app/logs
       - ${DATA_DIR:-/srv/amiga}/vendor:/app/viewer/vendor
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8765/api/stats"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:${BIND_PORT:-8765}/api/health"]
       interval: 30s
       timeout: 5s
       retries: 3

@@ -90,6 +90,7 @@ def client(seeded_db, monkeypatch):
         return c
 
     monkeypatch.setattr(srv, "connect", fake_connect)
+    monkeypatch.setattr(vec_mod, "connect", fake_connect)
     # llm.embed → return a vector with the highest similarity to seed #1.
     # Cosine with seed #1 = 1, with #2 = 0.5, with #3 = 0.5 — so #1 wins.
     fake_qvec = [0.7] + [0.5] + [0.5] + [0.0] * (EMBED_DIM - 3)
@@ -116,9 +117,20 @@ def test_python_loop_path_returns_top_k_sorted(client, monkeypatch):
     assert d["results"][0]["title"] == "A4000 yellow screen"
 
 
-def test_vec_path_used_when_available(client, monkeypatch):
+def test_missing_vec_table_falls_back_to_python_loop(client, monkeypatch):
+    # sqlite-vec loads but `python -m api.vec` was never run: the endpoint
+    # must use the Python loop, not 500 on "no such table: section_vec".
     tc, srv, vec_mod = client
     monkeypatch.setattr(vec_mod, "is_available", lambda: True)
+    assert vec_mod.has_index() is False
+    r = tc.get("/api/semantic?q=yellow screen&limit=3")
+    assert r.status_code == 200, r.text
+    assert r.json()["engine"] == "python-loop"
+
+
+def test_vec_path_used_when_available(client, monkeypatch):
+    tc, srv, vec_mod = client
+    monkeypatch.setattr(vec_mod, "has_index", lambda: True)
     # Mock knn to return ids in custom order to verify the endpoint
     # respects the ANN's ranking.
     monkeypatch.setattr(vec_mod, "knn",
@@ -133,7 +145,7 @@ def test_vec_path_used_when_available(client, monkeypatch):
 
 def test_vec_path_post_filters_by_model(client, monkeypatch):
     tc, srv, vec_mod = client
-    monkeypatch.setattr(vec_mod, "is_available", lambda: True)
+    monkeypatch.setattr(vec_mod, "has_index", lambda: True)
     # All 3 sections are tagged with A4000 in the fixture; the model filter
     # therefore lets all 3 through.
     monkeypatch.setattr(vec_mod, "knn",
@@ -144,7 +156,7 @@ def test_vec_path_post_filters_by_model(client, monkeypatch):
 
 def test_scope_empty_short_circuits(client, monkeypatch):
     tc, srv, vec_mod = client
-    monkeypatch.setattr(vec_mod, "is_available", lambda: True)
+    monkeypatch.setattr(vec_mod, "has_index", lambda: True)
     r = tc.get("/api/semantic?q=anything&model=BOGUS").json()
     assert r["count"] == 0
     assert r["results"] == []
