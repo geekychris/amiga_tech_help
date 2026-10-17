@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>BoingTrace — knowledge graph (admin)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="stylesheet" href="./admin-graph.css" />
+  <script src="https://unpkg.com/cytoscape@3.30.4/dist/cytoscape.min.js"></script>
+  <script>
+    // Route all gravel API calls via the admin-gated proxy on this origin.
+    window.GRAVEL_BASE = "/api/admin/gravel/v1";
+  </script>
+</head>
+<body>
+  <header>
+    <a href="./" class="brand">⟵ boingtrace</a>
+    <span class="muted">·</span>
+    <span class="brand-2">▢ knowledge graph</span>
+    <span id="schema-name" class="muted"></span>
+    <span id="stats" class="muted"></span>
+  </header>
+
+  <aside id="controls">
+    <h2>Search</h2>
+    <div class="control-row">
+      <label>type</label>
+      <select id="select-type"></select>
+    </div>
+    <div class="control-row">
+      <label>text</label>
+      <input id="text-q" type="text" placeholder="green screen battery" />
+    </div>
+    <div class="control-row">
+      <label>field</label>
+      <select id="text-field"></select>
+    </div>
+    <div class="control-row">
+      <label>where</label>
+      <input id="where-input" type="text" placeholder='{"models.contains":"A2000"}' />
+    </div>
+    <div class="control-row">
+      <button id="run">Run query</button>
+      <button id="clear">Clear graph</button>
+    </div>
+
+    <h2>Expand</h2>
+    <p class="muted small">Click any node to load its neighbours.</p>
+    <div class="control-row">
+      <label>depth</label>
+      <input id="expand-depth" type="number" min="1" max="5" value="1" />
+    </div>
+    <div class="control-row">
+      <label>direction</label>
+      <select id="expand-dir">
+        <option value="both">both</option>
+        <option value="out">out</option>
+        <option value="in">in</option>
+      </select>
+    </div>
+
+    <h2>Trim</h2>
+    <p class="muted small">Delete = remove selection. Click a legend row to hide / show a type.</p>
+    <div class="control-row">
+      <button id="remove-selected">Remove selected</button>
+      <button id="remove-type">Remove all of type</button>
+    </div>
+    <div class="control-row">
+      <button id="isolate">Keep only selected + neighbours</button>
+    </div>
+    <div class="control-row">
+      <button id="unhide-all">Unhide all</button>
+    </div>
+
+    <h2>Selection</h2>
+    <div id="detail">No selection.</div>
+  </aside>
+
+  <main>
+    <div id="cy"></div>
+    <div id="legend"></div>
+  </main>
+
+  <script src="./admin-graph.js"></script>
+</body>
+</html>

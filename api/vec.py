@@ -9,6 +9,7 @@ the same data.
 
 Module-level state:
     is_available()   — bool, computed once
+    has_index()      — available AND section_vec exists
     build_index()    — populate section_vec from section_embeddings
     knn(qvec, k)     — return [(section_id, similarity), ...] sorted desc
                        (similarity = 1 - cosine_distance, so 1.0 = perfect)
@@ -55,6 +56,24 @@ def is_available() -> bool:
     if _AVAILABLE is None:
         _AVAILABLE = _try_load()
     return _AVAILABLE
+
+
+def has_index() -> bool:
+    """True iff sqlite-vec is loadable AND `section_vec` has been built.
+
+    Checked per call (cheap) so a `python -m api.vec` run on a live server
+    switches /api/semantic to the fast path without a restart, and a DB
+    that never had the index built falls back instead of 500ing.
+    """
+    if not is_available():
+        return False
+    conn = connect()
+    try:
+        return conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'section_vec'"
+        ).fetchone() is not None
+    finally:
+        conn.close()
 
 
 def _vec_conn():

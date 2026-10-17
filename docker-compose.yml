@@ -1,16 +1,20 @@
-# docker compose definition for the amiga_knowledge service.
+# docker compose definition for the amiga_knowledge stack.
 #
-# Two services:
-#   web   — the long-running FastAPI uvicorn server
-#   setup — a one-shot container that runs the first-run install script
-#           (clones KiCad sources, mirrors the corpora, builds the indexes).
-#           Invoke with: docker compose run --rm setup
+# Three services:
+#   web     — the long-running FastAPI uvicorn server
+#   gravel  — the Rust graph + retrieval engine (gravel-server)
+#   setup   — a one-shot container that runs the first-run install script
+#             (clones KiCad sources, mirrors the corpora, builds the indexes).
+#             Invoke with: docker compose run --rm setup
 #
-# Data lives on the HOST under DATA_DIR (default /srv/amiga). Five subdirs
-# are bind-mounted into the container so corpus/index/cache state survives
-# image rebuilds. The viewer/vendor mount is technically optional — the
-# vendored JS is small and could live in the image — but mounting it makes
-# scripts/setup_vendor.sh re-runnable from outside.
+# Data lives on the HOST under DATA_DIR (default /srv/amiga). Six subdirs
+# are bind-mounted into the containers so corpus/index/cache state
+# survives image rebuilds. The viewer/vendor mount is technically
+# optional — the vendored JS is small and could live in the image — but
+# mounting it makes scripts/setup_vendor.sh re-runnable from outside.
+#
+# gravel-server expects its build context at ../gravel relative to this
+# file. Adjust GRAVEL_REPO_DIR in .env if the sibling layout differs.
 
 services:
 
@@ -25,7 +29,9 @@ services:
     #     can't reach loopback-only services without reconfiguring ollama.
     #   - uvicorn binds directly to ${BIND_ADDR}:${BIND_PORT} on the host
     #     without docker-side port mapping. Set BIND_ADDR=127.0.0.1 in .env
-    #     for localhost-only, 0.0.0.0 to expose on the LAN.
+    #     for localhost-only, 0.0.0.0 for IPv4 LAN, :: for dual-stack
+    #     (v4 + v6, needed when Avahi is publishing public IPv6 addresses
+    #     — otherwise browsers stall on Happy-Eyeballs fallback).
     network_mode: host
     command:
       - "uvicorn"
@@ -40,6 +46,10 @@ services:
       EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}
       LOG_LEVEL:   ${LOG_LEVEL:-INFO}
       KICAD_CLI:   /usr/bin/kicad-cli
+      GRAVEL_URL:  ${GRAVEL_URL:-http://127.0.0.1:8766}
+    depends_on:
+      gravel:
+        condition: service_healthy
     volumes:
       # Bind the host's avahi UNIX socket so libnss-mdns inside the container
       # can resolve *.local hostnames (Ollama on spark.local etc.). The host
@@ -51,11 +61,39 @@ services:
       - ${DATA_DIR:-/srv/amiga}/logs:/app/logs
       - ${DATA_DIR:-/srv/amiga}/vendor:/app/viewer/vendor
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8765/api/stats"]
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:${BIND_PORT:-8765}/api/health"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
+
+  gravel:
+    build:
+      context: ${GRAVEL_REPO_DIR:-../gravel}
+      dockerfile: Dockerfile
+    image: gravel:latest
+    container_name: gravel-server
+    restart: unless-stopped
+    # Run as the host user so the bind-mounted store stays read/writable
+    # without sudo. Override per-host if your UID isn't 1000.
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    # Host networking so the BoingTrace uvicorn (also host-networked) can
+    # reach gravel via 127.0.0.1:8766, matching the local-dev setup.
+    network_mode: host
+    environment:
+      GRAVEL_SCHEMA: /app/schemas/boingtrace.toml
+      GRAVEL_STORE:  /var/lib/gravel/store
+      GRAVEL_BIND:   ${GRAVEL_BIND:-127.0.0.1:8766}
+      GRAVEL_WEB:    /app/static
+      RUST_LOG:      ${GRAVEL_LOG:-info}
+    volumes:
+      - ${DATA_DIR:-/srv/amiga}/gravel_store:/var/lib/gravel/store
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8766/v1/stats"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
 
   setup:
     image: amiga-knowledge:latest

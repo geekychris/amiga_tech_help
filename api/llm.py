@@ -35,6 +35,22 @@ log.info("LLM client configured: OLLAMA_URL=%s  EMBED_MODEL=%s  CHAT_MODEL=%s  "
 EMBED_DIM     = 768
 
 
+def reachability_error(timeout: float = 2.0) -> Optional[str]:
+    """Fast preflight for Ollama. Returns None if the backend responds to
+    /api/tags within `timeout` seconds; otherwise returns a short
+    user-facing error string. Used by /api/advise to short-circuit with a
+    fast 503 when spark is off, instead of blocking on CHAT_TIMEOUT_S."""
+    try:
+        req = urllib.request.Request(f"{OLLAMA_URL}/api/tags")
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            r.read(1)
+        return None
+    except urllib.error.URLError as e:
+        return f"{OLLAMA_URL} unreachable ({e.reason})"
+    except Exception as e:
+        return f"{OLLAMA_URL}: {type(e).__name__}"
+
+
 def embed(text: str, model: str = EMBED_MODEL) -> list[float]:
     t0 = time.perf_counter()
     body = json.dumps({"model": model, "prompt": text}).encode()

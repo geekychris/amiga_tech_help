@@ -289,8 +289,15 @@ def bootstrap_admin() -> None:
 # User helpers
 # --------------------------------------------------------------------------
 
+# bcrypt.gensalt() defaults to cost 12 (~700ms/verify on mp2's CPU).
+# Cost 10 is ~4x faster (~175ms) and still well above the OWASP 2023 floor
+# of cost 10 for bcrypt. Lower login latency > extra cost-12 hardening for
+# this app (small user set, no admin panel over the public internet).
+BCRYPT_COST = 10
+
+
 def hash_password(pw: str) -> str:
-    return bcrypt.hashpw(pw.encode(), bcrypt.gensalt()).decode()
+    return bcrypt.hashpw(pw.encode(), bcrypt.gensalt(BCRYPT_COST)).decode()
 
 
 def verify_password(pw: str, hashed: str) -> bool:
@@ -298,6 +305,27 @@ def verify_password(pw: str, hashed: str) -> bool:
         return bcrypt.checkpw(pw.encode(), hashed.encode())
     except (ValueError, TypeError):
         return False
+
+
+def needs_rehash(hashed: str) -> bool:
+    """Return True if `hashed` was produced with a cost > BCRYPT_COST and
+    should be transparently downgraded on next successful verify.
+    bcrypt hashes look like `$2b$12$...` — the cost is the third field."""
+    try:
+        return int(hashed.split("$")[2]) > BCRYPT_COST
+    except (IndexError, ValueError):
+        return False
+
+
+def rehash_password(user_id: int, pw: str) -> None:
+    """Persist a fresh hash of `pw` at BCRYPT_COST for this user. Does NOT
+    rotate session_secret — this is called after we've already verified
+    the user's identity via their current password, so their existing
+    sessions stay valid."""
+    conn = connect()
+    conn.execute("UPDATE users SET password_hash = ? WHERE id = ?",
+                 (hash_password(pw), user_id))
+    conn.commit()
 
 
 def get_user(user_id: int) -> Optional[dict]:

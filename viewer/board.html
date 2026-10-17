@@ -150,6 +150,7 @@
     <button data-tab="ask"    class="active">Ask AI</button>
     <button data-tab="lookup">Lookup</button>
     <button data-tab="filter">Search</button>
+    <button data-tab="graph">Graph</button>
   </div>
 
   <!-- Tab: Ask (LLM-powered symptom advisor) -->
@@ -189,6 +190,9 @@
   <!-- Tab: Filter (parametric multi-field AND search — no LLM, no embeddings) -->
   <div class="tab-pane" id="tab-filter"></div>
 
+  <!-- Tab: Graph (Gravel knowledge graph search + 1-hop traversal) -->
+  <div class="tab-pane" id="tab-graph"></div>
+
 </aside>
 
 <script>
@@ -196,8 +200,35 @@
   const params = new URLSearchParams(location.search);
   const board = params.get('board') || 'amiga2000-rev6.2';
   const file  = params.get('pcb')   || 'amiga2000.kicad_pcb';
-  document.getElementById('kc').setAttribute('src', `../kicad/${board}/${file}`);
   document.getElementById('title').textContent = board;
+
+  // Preflight: if the PCB isn't KiCanvas-renderable (KiCad 5 legacy sexpr,
+  // some corrupt formats) the canvas would just render as an empty blue
+  // rectangle. Redirect to the pre-rendered SVG viewer instead so the
+  // user sees the board rather than a mystery. We do this BEFORE setting
+  // <kicanvas-embed src=…> so KiCanvas never even tries.
+  (async () => {
+    try {
+      const r = await fetch(`/api/board-source/${encodeURIComponent(board)}`);
+      if (!r.ok) throw new Error(`board-source HTTP ${r.status}`);
+      const d = await r.json();
+      const pcb = (d.pcbs || []).find(p => p.name === file) || (d.pcbs || [])[0];
+      if (pcb && pcb.renderer && pcb.renderer !== 'kicanvas-webgl') {
+        // Preserve refdes so deep-links from Ask AI etc. still work.
+        const rd = params.get('refdes');
+        const target = `./board-svg.html?board=${encodeURIComponent(board)}`
+                     + `&view=top`
+                     + (rd ? `&refdes=${encodeURIComponent(rd)}` : '');
+        location.replace(target);
+        return;
+      }
+    } catch (e) {
+      // If the metadata fetch fails, fall through and let KiCanvas try —
+      // no worse than the previous behaviour.
+      console.warn('[board] preflight failed, loading KiCanvas anyway:', e);
+    }
+    document.getElementById('kc').setAttribute('src', `../kicad/${board}/${file}`);
+  })();
 
   // ---- "Photo view" link in the header — reveals only when a calibrated
   //      photo exists for this board. Cheap probe: GET /api/board-images/<b>.
@@ -593,7 +624,10 @@
 
   // Initialise Ask tab once ask-tab.js loads.
   function initAsk() {
-    if (!window.AmigaAsk) return setTimeout(initAsk, 50);
+    // Wait for every tab module: the script tags load independently, so
+    // polling on AmigaAsk alone can skip Filter/Graph init.
+    if (!window.AmigaAsk || !window.AmigaFilter || !window.AmigaGraph)
+      return setTimeout(initAsk, 50);
     AmigaAsk.init({
       root: document.getElementById('tab-ask'),
       input: document.getElementById('ask-input'),
@@ -616,16 +650,34 @@
         panInCurrentView: jumpToRefdes,
       });
     }
+    if (window.AmigaGraph) {
+      AmigaGraph.init({
+        root: document.getElementById('tab-graph'),
+        modelCode,
+        panInCurrentView: jumpToRefdes,
+      });
+    }
   }
   initAsk();
 </script>
 
 <!-- Order: relay first (it sets up listeners), then KiCanvas which dispatches them. -->
+<script>
+  // Default KiCanvas to "align controls with KiCad" so plain wheel zooms and
+  // right-drag pans, matching every other viewer. Only seed if the user has
+  // not touched the preference themselves.
+  try {
+    if (localStorage.getItem('kc:prefs:alignControlsWithKiCad') === null) {
+      localStorage.setItem('kc:prefs:alignControlsWithKiCad', JSON.stringify({ val: true }));
+    }
+  } catch (e) { /* localStorage unavailable — KiCanvas will fall back to its own default */ }
+</script>
 <script src="./kicanvas-relay.js"></script>
 <script src="./jump-menu.js"></script>
 <script src="./annotations.js"></script>
 <script src="./ask-tab.js"></script>
 <script src="./filter-tab.js"></script>
+<script src="./graph-tab.js"></script>
 <script type="module" src="./vendor/kicanvas.js"></script>
 
 <script src="./auth-bar.js"></script>

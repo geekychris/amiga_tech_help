@@ -136,7 +136,13 @@ window.AmigaAsk = (function () {
 
       try {
         const r = await fetch(url);
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        if (!r.ok) {
+          // Surface the server's `detail` so a 503 like "AI service
+          // unavailable: spark.local unreachable" is visible instead of
+          // a bare "HTTP 503".
+          const j = await r.json().catch(() => ({}));
+          throw new Error(j.detail || j.message || `HTTP ${r.status}`);
+        }
         const data = await r.json();
         lastResponse = data;
         render(data, q);

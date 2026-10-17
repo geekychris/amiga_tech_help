@@ -17,6 +17,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
+import sqlite3
 import time
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response, Form, Depends, Cookie, UploadFile, File
@@ -29,6 +30,7 @@ from .db import connect, connect_auth, DB_PATH
 from .advise import advise
 from . import annotations as anno
 from . import auth as auth_mod
+from . import llm as llm_mod
 from . import llm_log as llm_log_mod
 from . import feedback as feedback_mod
 from . import board_images as board_images_mod
@@ -73,6 +75,7 @@ except Exception as e:
 PUBLIC_PATH_PREFIXES = (
     "/api/auth/",
     "/api/advise/feedback",  # anonymous votes are deliberately allowed
+    "/api/health",           # docker healthcheck + scripts/stack.sh
     "/viewer/login.html",
     "/viewer/about.html",
     "/viewer/boingtrace.png",
@@ -146,7 +149,7 @@ async def auth_and_audit_middleware(request: Request, call_next):
     audit_worthy = path.startswith("/api/") or (
         path.startswith("/viewer/") and path.endswith((".html", "/"))
     ) or path == "/"
-    if audit_worthy and not path.startswith(("/api/llm/health", "/api/stats")):
+    if audit_worthy and not path.startswith(("/api/llm/health", "/api/stats", "/api/health")):
         try:
             auth_mod.write_audit(
                 user_id  = current["id"] if current else None,
@@ -176,6 +179,14 @@ def auth_login(response: Response, username: str = Form(...), password: str = Fo
         raise HTTPException(401, "invalid username or password")
     if not user.get("is_active"):
         raise HTTPException(403, "account disabled")
+    # Transparent bcrypt downgrade: if the stored hash is at a higher
+    # cost than the current default, rehash it now that we have the
+    # plaintext. Next login will be ~4x faster.
+    if auth_mod.needs_rehash(user["password_hash"]):
+        try:
+            auth_mod.rehash_password(user["id"], password)
+        except Exception as e:
+            log.warning("bcrypt rehash failed for uid=%s: %s", user["id"], e)
     exp = int(_time.time()) + auth_mod.COOKIE_MAX_AGE
     cookie = auth_mod.make_cookie(user["id"], exp)
     response.set_cookie(auth_mod.COOKIE_NAME, cookie,
@@ -237,6 +248,87 @@ def auth_change_password(request: Request, response: Response,
 
 
 # ---- admin endpoints -----------------------------------------------------
+
+import os as _os
+import urllib.request as _urlreq
+import urllib.error as _urlerr
+
+GRAVEL_URL = _os.environ.get("GRAVEL_URL", "http://127.0.0.1:8766")
+
+
+_GRAVEL_USER_READ_PATHS = {
+    "v1/schema", "v1/stats", "v1/query",
+}
+
+
+def _is_user_gravel_read(method: str, rest: str) -> bool:
+    """Whitelist for the non-admin Gravel proxy: only safe reads."""
+    if method == "GET":
+        if rest in _GRAVEL_USER_READ_PATHS:
+            return True
+        if rest.startswith("v1/node/") or rest.startswith("v1/node-by-key/") \
+                or rest.startswith("v1/nodes-of-type/") or rest.startswith("v1/neighbors/"):
+            return True
+        return False
+    if method == "POST" and rest == "v1/query":
+        return True
+    return False
+
+
+async def _proxy_gravel(request: Request, rest: str) -> Response:
+    upstream = GRAVEL_URL.rstrip("/") + "/" + rest
+    if request.url.query:
+        upstream += "?" + request.url.query
+    body = await request.body()
+    req = _urlreq.Request(
+        upstream,
+        data=body if body else None,
+        method=request.method,
+    )
+    ct = request.headers.get("content-type")
+    if ct:
+        req.add_header("Content-Type", ct)
+    try:
+        with _urlreq.urlopen(req, timeout=30) as resp:
+            return Response(
+                content=resp.read(),
+                status_code=resp.status,
+                media_type=resp.headers.get("content-type", "application/octet-stream"),
+            )
+    except _urlerr.HTTPError as e:
+        return Response(content=e.read(), status_code=e.code,
+                        media_type=e.headers.get("content-type", "text/plain"))
+    except Exception as e:
+        return JSONResponse({"error": f"gravel-server unreachable: {e}"}, status_code=502)
+
+
+@app.api_route(
+    "/api/gravel/{rest:path}",
+    methods=["GET", "POST", "OPTIONS"],
+)
+async def gravel_proxy_readonly(request: Request, rest: str):
+    """Non-admin Gravel proxy. Reads only; writes go to /api/admin/gravel/."""
+    if request.method == "OPTIONS":
+        return Response(status_code=204)
+    if not _is_user_gravel_read(request.method, rest):
+        raise HTTPException(403, "this gravel route is admin-only")
+    return await _proxy_gravel(request, rest)
+
+
+@app.api_route(
+    "/api/admin/gravel/{rest:path}",
+    methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+)
+async def admin_gravel_proxy(request: Request, rest: str):
+    """Same-origin reverse-proxy for gravel-server, admin-only.
+
+    Middleware already enforces is_admin for `/api/admin/`; this handler
+    just streams the upstream response. Lets the admin graph viewer use
+    `fetch('/api/admin/gravel/v1/...')` without CORS or a second login.
+    """
+    require_admin(request)
+    return await _proxy_gravel(request, rest)
+
 
 class CreateUserBody(BaseModel):
     username:     str
@@ -331,7 +423,7 @@ async def request_logger(request: Request, call_next):
     t0 = time.perf_counter()
     path = request.url.path
     # Skip noisy static fetches — we still log /api/* and /viewer/*.html.
-    skip = path.startswith(("/kicad/_svg_cache/", "/raw/"))
+    skip = path.startswith(("/kicad/_svg_cache/", "/raw/", "/api/health"))
     skip = skip or path.endswith((".svg", ".png", ".jpg", ".css", ".js", ".ico"))
     response = await call_next(request)
     if not skip:
@@ -422,6 +514,40 @@ def _refdes_for_sections(conn, section_ids: list[int]) -> dict[int, dict]:
     ):
         out[r["section_id"]]["models"].append(r["model"])
     return out
+
+
+@app.get("/api/health")
+def health(deep: bool = False) -> JSONResponse:
+    """Unauthenticated liveness + data-readiness probe.
+
+    Returns 200 whenever the process is serving and the knowledge DB opens,
+    so the docker healthcheck doesn't flap when spark (the LLM host) is down.
+    `?deep=1` also probes gravel + Ollama; those are reported, not enforced.
+    """
+    from . import vec as vec_mod
+    from .llm import OLLAMA_URL
+    out: dict = {"status": "ok"}
+    try:
+        c = connect()
+        out["sections"] = c.execute("SELECT COUNT(*) FROM sections").fetchone()[0]
+        try:
+            out["embeddings"] = c.execute(
+                "SELECT COUNT(*) FROM section_embeddings").fetchone()[0]
+        except sqlite3.OperationalError:
+            out["embeddings"] = 0
+        out["vec_index"] = vec_mod.has_index()
+    except Exception as e:
+        return JSONResponse({"status": "error", "error": f"knowledge DB: {e}"},
+                            status_code=503)
+    if deep:
+        for name, url in (("gravel", f"{GRAVEL_URL}/v1/stats"),
+                          ("ollama", f"{OLLAMA_URL}/api/tags")):
+            try:
+                with _urlreq.urlopen(url, timeout=3) as r:
+                    out[name] = r.status == 200
+            except Exception:
+                out[name] = False
+    return JSONResponse(out)
 
 
 @app.get("/api/stats")
@@ -694,7 +820,7 @@ def semantic_search(
         if not allowed:
             return {"query": q, "count": 0, "results": [], "engine": "scope-empty"}
 
-    if vec_mod.is_available():
+    if vec_mod.has_index():
         # Fast path. Over-fetch when a model filter is in play because the ANN
         # doesn't know about it — we filter post-hoc.
         k = limit if allowed is None else min(limit * 5, 500)
@@ -1648,6 +1774,14 @@ def _telemetry_for(request: Request) -> dict:
     }
 
 
+def _require_llm_reachable() -> None:
+    """Raise 503 fast if Ollama isn't reachable. Otherwise advise() would
+    block up to CHAT_TIMEOUT_S (10 minutes) when spark is offline."""
+    err = llm_mod.reachability_error()
+    if err:
+        raise HTTPException(503, f"AI service unavailable: {err}")
+
+
 @app.post("/api/advise")
 def post_advise(request: Request, body: AdviseBody) -> dict:
     """Symptom-to-checks: hybrid retrieval + local LLM with jump-targets.
@@ -1657,6 +1791,7 @@ def post_advise(request: Request, body: AdviseBody) -> dict:
     """
     if not body.query or len(body.query) < 3:
         raise HTTPException(400, "query is required (min 3 chars)")
+    _require_llm_reachable()
     return advise(
         body.query,
         model_override=body.model,
@@ -1675,6 +1810,7 @@ def get_advise(
     k_retrieve: int = 6,
 ) -> dict:
     """GET convenience wrapper for browser-based testing."""
+    _require_llm_reachable()
     return advise(q, model_override=model, chat_model=chat_model,
                   k_retrieve=k_retrieve, **_telemetry_for(request))
 

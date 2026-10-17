@@ -317,5 +317,38 @@
   Interactive boards rendered with <a href="https://kicanvas.org/" style="color:#6cf;">KiCanvas</a>. SVG fallback rendered with <code>kicad-cli</code> (KiCad 9). Original schematic PDFs courtesy of <a href="https://www.amigawiki.org/doku.php?id=en:service:schematics" style="color:#6cf;">AmigaWiki</a>.
 </footer>
 <script src="./auth-bar.js"></script>
+<script>
+  // Honest-label pass: any `board.html?board=X&pcb=…` link that would
+  // silently redirect to board-svg.html (because KiCanvas can't render
+  // that PCB) gets rewritten in place — SVG href + "(SVG only)" label.
+  // Previously the landing page promised "interactive" for A600 Reborn,
+  // Rämixx500, ReAmiga-3000 etc. and the user clicked through to a page
+  // with no highlighting because the board is a KiCad 5 legacy sexpr.
+  (async () => {
+    try {
+      const r = await fetch('/api/boards');
+      if (!r.ok) return;
+      const d = await r.json();
+      const byDir = Object.fromEntries((d.boards || []).map(b => [b.dir, b]));
+      for (const a of document.querySelectorAll('a[href*="./board.html?board="]')) {
+        const u = new URL(a.href, location.href);
+        const board = u.searchParams.get('board');
+        const pcb   = u.searchParams.get('pcb') || '';
+        const meta  = byDir[board];
+        if (!meta) continue;
+        // .kicad_sch links go to KiCanvas schematic viewer (unaffected).
+        if (!pcb.endsWith('.kicad_pcb')) continue;
+        if (meta.kicanvas) continue;      // real interactive; leave alone
+        const newHref = `./board-svg.html?board=${encodeURIComponent(board)}&view=top`;
+        a.setAttribute('href', newHref);
+        // Preserve trailing arrow, swap the "(interactive)" wording.
+        a.textContent = a.textContent
+          .replace(/\(interactive\)/i, '(SVG only)')
+          .replace(/Open PCB →/, 'Open PCB (SVG only) →');
+        a.title = 'This PCB is KiCad 5 legacy sexpr — KiCanvas can\'t render it, so the SVG view is all you get (no hover / highlight).';
+      }
+    } catch (e) { /* offline / auth — leave labels alone */ }
+  })();
+</script>
 </body>
 </html>
