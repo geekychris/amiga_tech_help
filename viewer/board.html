@@ -624,7 +624,10 @@
 
   // Initialise Ask tab once ask-tab.js loads.
   function initAsk() {
-    if (!window.AmigaAsk) return setTimeout(initAsk, 50);
+    // Wait for every tab module: the script tags load independently, so
+    // polling on AmigaAsk alone can skip Filter/Graph init.
+    if (!window.AmigaAsk || !window.AmigaFilter || !window.AmigaGraph)
+      return setTimeout(initAsk, 50);
     AmigaAsk.init({
       root: document.getElementById('tab-ask'),
       input: document.getElementById('ask-input'),
@@ -659,6 +662,16 @@
 </script>
 
 <!-- Order: relay first (it sets up listeners), then KiCanvas which dispatches them. -->
+<script>
+  // Default KiCanvas to "align controls with KiCad" so plain wheel zooms and
+  // right-drag pans, matching every other viewer. Only seed if the user has
+  // not touched the preference themselves.
+  try {
+    if (localStorage.getItem('kc:prefs:alignControlsWithKiCad') === null) {
+      localStorage.setItem('kc:prefs:alignControlsWithKiCad', JSON.stringify({ val: true }));
+    }
+  } catch (e) { /* localStorage unavailable — KiCanvas will fall back to its own default */ }
+</script>
 <script src="./kicanvas-relay.js"></script>
 <script src="./jump-menu.js"></script>
 <script src="./annotations.js"></script>
