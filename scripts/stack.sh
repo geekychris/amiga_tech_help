@@ -21,12 +21,12 @@
 # so it can be used from cron / monitoring too.
 set -uo pipefail
 
-SPARK="${SPARK:-chris@spark.hitorro.com}"
-MP2="${MP2:-chris@mp2.hitorro.com}"
+SPARK="${SPARK:-chris@spark.local}"
+MP2="${MP2:-chris@mp2.local}"
 MP2_DIR="${MP2_DIR:-code/amiga_knowledge}"   # relative to remote $HOME
 WEB_PORT="${WEB_PORT:-8765}"
-LLM_URL="${LLM_URL:-http://spark.hitorro.com:11434}"
-NEMOTRON_URL="${NEMOTRON_URL:-http://spark.hitorro.com:30000}"
+LLM_URL="${LLM_URL:-http://spark.local:11434}"
+NEMOTRON_URL="${NEMOTRON_URL:-http://spark.local:30000}"
 SSH_OPTS=(-o ConnectTimeout=8 -o BatchMode=yes)
 
 if [[ -t 1 ]]; then G=$'\e[32m'; R=$'\e[31m'; Y=$'\e[33m'; N=$'\e[0m'; else G= R= Y= N=; fi
@@ -92,7 +92,7 @@ sys.exit(0 if okall else 1)
 ' || FAIL=1
   fi
   echo
-  [[ $FAIL == 0 ]] && echo "${G}ALL OK${N}  →  http://mp2.hitorro.com:$WEB_PORT/" || echo "${R}PROBLEMS FOUND${N}"
+  [[ $FAIL == 0 ]] && echo "${G}ALL OK${N}  →  http://mp2.local:$WEB_PORT/" || echo "${R}PROBLEMS FOUND${N}"
   return $FAIL
 }
 

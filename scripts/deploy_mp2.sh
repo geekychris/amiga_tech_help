@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy the BoingTrace + Gravel stack to a remote host (default mp2.hitorro.com).
+# Deploy the BoingTrace + Gravel stack to a remote host (default mp2.local).
 #
 # Designed to be run from the workstation that holds the source repos.
 # It rsyncs both `amiga_knowledge` and `gravel` to the remote, then
@@ -17,7 +17,7 @@
 #
 set -euo pipefail
 
-REMOTE="${REMOTE:-chris@mp2.hitorro.com}"
+REMOTE="${REMOTE:-chris@mp2.local}"
 REMOTE_BASE="${REMOTE_BASE:-\$HOME/code}"      # expanded server-side
 # Default to a user-writable path so the deploy needs no sudo. Override
 # with DATA_DIR=/srv/amiga (and pre-create + chown that dir once) if you
