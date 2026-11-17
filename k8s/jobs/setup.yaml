@@ -1,0 +1,41 @@
+# First-run install (scripts/install.sh): clones KiCad sources, mirrors the
+# corpora, builds the indexes. Idempotent. Launched by
+# `scripts/stack.sh setup`, which substitutes __IMAGE__. Set the SKIP_*
+# values to 1 to bypass a stage.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: setup-
+  namespace: boingtrace
+  labels: { app.kubernetes.io/part-of: boingtrace, app.kubernetes.io/name: setup }
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: setup }
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: setup
+          image: __IMAGE__
+          command: ["/bin/bash", "/app/scripts/install.sh"]
+          envFrom:
+            - configMapRef: { name: boingtrace-config }
+          env:
+            - { name: SKIP_SCHEMATICS, value: "0" }
+            - { name: SKIP_CORPUS,     value: "0" }
+            - { name: SKIP_EMBED,      value: "0" }
+            - { name: SKIP_EAB,        value: "1" }
+          volumeMounts:
+            - { name: raw,       mountPath: /app/raw }
+            - { name: processed, mountPath: /app/processed }
+            - { name: kicad,     mountPath: /app/kicad }
+            - { name: logs,      mountPath: /app/logs }
+            - { name: vendor,    mountPath: /app/viewer/vendor }
+      volumes:
+        - { name: raw,       persistentVolumeClaim: { claimName: raw } }
+        - { name: processed, persistentVolumeClaim: { claimName: processed } }
+        - { name: kicad,     persistentVolumeClaim: { claimName: kicad } }
+        - { name: logs,      persistentVolumeClaim: { claimName: logs } }
+        - { name: vendor,    persistentVolumeClaim: { claimName: vendor } }

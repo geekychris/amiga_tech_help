@@ -1,0 +1,35 @@
+# BoingTrace on Kubernetes — host-neutral base.
+#
+# Two Deployments (web = FastAPI/uvicorn, gravel = Rust graph engine) plus
+# their Services and the PVCs for the data trees. The PVCs bind to
+# statically-provisioned PVs that each overlay supplies (see
+# overlays/mp2/volumes.yaml), so the base never names a host path.
+#
+# Render:  kubectl kustomize k8s/overlays/mp2
+# Apply:   scripts/deploy_mp2.sh   (builds + pushes images, then applies)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: boingtrace
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: boingtrace
+    includeSelectors: false
+
+resources:
+  - namespace.yaml
+  - pvcs.yaml
+  - gravel.yaml
+  - web.yaml
+
+configMapGenerator:
+  - name: boingtrace-config
+    literals:
+      - OLLAMA_URL=http://spark.local:11434
+      - CHAT_MODEL=llama3.2:latest
+      - EMBED_MODEL=nomic-embed-text
+      - LOG_LEVEL=INFO
+      - KICAD_CLI=/usr/bin/kicad-cli
+      - GRAVEL_URL=http://gravel:8766
+      - GRAVEL_LOG=info

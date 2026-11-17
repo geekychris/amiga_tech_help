@@ -1,0 +1,76 @@
+# Static hostPath PVs over the data trees the docker compose stack used
+# (DATA_DIR=/home/chris/amiga-data), so the migration moves no bytes and
+# compose can still be brought back on the same data for rollback.
+#
+# Retain + hostPath: deleting a PV/PVC never touches the files.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: boingtrace-raw
+spec:
+  storageClassName: ""
+  capacity: { storage: 20Gi }
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  claimRef: { namespace: boingtrace, name: raw }
+  hostPath: { path: /home/chris/amiga-data/raw, type: Directory }
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: boingtrace-processed
+spec:
+  storageClassName: ""
+  capacity: { storage: 10Gi }
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  claimRef: { namespace: boingtrace, name: processed }
+  hostPath: { path: /home/chris/amiga-data/processed, type: Directory }
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: boingtrace-kicad
+spec:
+  storageClassName: ""
+  capacity: { storage: 10Gi }
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  claimRef: { namespace: boingtrace, name: kicad }
+  hostPath: { path: /home/chris/amiga-data/kicad, type: Directory }
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: boingtrace-logs
+spec:
+  storageClassName: ""
+  capacity: { storage: 1Gi }
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  claimRef: { namespace: boingtrace, name: logs }
+  hostPath: { path: /home/chris/amiga-data/logs, type: Directory }
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: boingtrace-vendor
+spec:
+  storageClassName: ""
+  capacity: { storage: 1Gi }
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  claimRef: { namespace: boingtrace, name: vendor }
+  hostPath: { path: /home/chris/amiga-data/vendor, type: Directory }
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: boingtrace-gravel-store
+spec:
+  storageClassName: ""
+  capacity: { storage: 10Gi }
+  accessModes: [ReadWriteOnce]
+  persistentVolumeReclaimPolicy: Retain
+  claimRef: { namespace: boingtrace, name: gravel-store }
+  hostPath: { path: /home/chris/amiga-data/gravel_store, type: Directory }

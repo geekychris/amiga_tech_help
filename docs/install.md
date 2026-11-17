@@ -4,8 +4,10 @@ Two paths:
 
 - **Local dev** — Python venv, your own `ollama` running. Good for poking
   at the code.
-- **Docker on Linux** — for hosting. The canonical deployment target is
-  `mp2.hitorro.com`, but everything is portable.
+- **Kubernetes (microk8s)** — how production runs on `mp2.local`. See
+  [Kubernetes on mp2](#kubernetes-on-mp2-production) and `k8s/README.md`.
+- **Docker compose on Linux**: a single-host setup. mp2 ran this way
+  until 2026-11 and it still works anywhere.
 
 ## Prerequisites
 
@@ -103,9 +105,35 @@ yt-dlp                # for YouTube
 
 `playwright install chromium` is a separate step the first time.
 
-## Docker on Linux (mp2 walkthrough)
+## Kubernetes on mp2 (production)
 
-The deployment shape on `mp2.hitorro.com`:
+mp2 runs the stack on single-node microk8s, namespace `boingtrace`.
+Manifests, the compose→k8s mapping and rollback live in
+[`k8s/README.md`](../k8s/README.md). From the dev machine:
+
+```bash
+scripts/deploy_mp2.sh        # rsync, docker build, push to localhost:32000, apply k8s/overlays/mp2
+scripts/stack.sh status      # health of spark + mp2
+scripts/stack.sh setup       # first-run scripts/install.sh as a Job (see "First-run setup" below)
+scripts/stack.sh logs web    # first boot prints the bootstrap admin password
+```
+
+Host prerequisites: microk8s with the `dns`, `registry` and
+`hostpath-storage` addons, Docker for building images, and CoreDNS
+forwarding the `local` zone to an mDNS bridge so pods resolve
+`spark.local`. Data stays in `/home/chris/amiga-data`, mounted through
+the static PVs in `k8s/overlays/mp2/volumes.yaml`. The pods read config
+from the `boingtrace-config` ConfigMap in `k8s/base/kustomization.yaml`,
+not from `.env`. The auth key comes from `processed/.secret_key`, so
+sessions survive restarts.
+
+For a one-off command in the running app, use
+`microk8s kubectl -n boingtrace exec deploy/amiga-knowledge -- <cmd>`
+wherever the compose instructions below say `docker compose exec web <cmd>`.
+
+## Docker compose on Linux
+
+A typical single-host shape (this is how mp2 ran before Kubernetes):
 
 - Host Ubuntu 22.04 with Docker.
 - Repo cloned to `~/amiga_knowledge`.
@@ -210,7 +238,7 @@ login.
 
 ### Visit
 
-- `http://mp2.hitorro.com:8765/viewer/` (or whatever `BIND_PORT` you set)
+- `http://mp2.local:8765/viewer/` (or whatever `BIND_PORT` you set)
 - Login as `admin` with the bootstrap password.
 - `/viewer/admin.html` — users, feature flags, audit log, LLM log.
 
@@ -218,12 +246,15 @@ login.
 
 ### Re-deploy after code changes
 
-```bash
-# On dev machine:
-rsync -av api/ viewer/ scripts/ extract/ crawl/ mp2.hitorro.com:~/amiga_knowledge/
+On mp2 (Kubernetes), from the dev machine:
 
-# On mp2:
-cd ~/amiga_knowledge
+```bash
+scripts/deploy_mp2.sh      # builds a new tagged image and rolls the Deployments
+```
+
+On a compose host:
+
+```bash
 docker compose build web
 docker compose up -d web   # recreates the container with the new image
 ```
@@ -271,6 +302,15 @@ installed; the container needs `/run/avahi-daemon/socket` bind-mounted
 
 ```bash
 docker compose exec web getent hosts spark.local
+```
+
+On Kubernetes, pods resolve `.local` through cluster DNS rather than
+avahi. Check that CoreDNS still has the `local:53` block forwarding to the
+`mdns-dns` service in namespace `local-dns`:
+
+```bash
+microk8s kubectl -n kube-system get cm coredns -o jsonpath='{.data.Corefile}'
+microk8s kubectl -n boingtrace exec deploy/amiga-knowledge -- getent hosts spark.local
 ```
 
 **"Login required" loop on every page.** The cookie isn't getting set.

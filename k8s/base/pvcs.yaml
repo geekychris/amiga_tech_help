@@ -1,0 +1,62 @@
+# One claim per data tree. storageClassName "" + volumeName pins each claim
+# to the matching static PV from the overlay — no dynamic provisioner, so
+# existing data is used in place and deleting a claim never deletes data.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: raw
+spec:
+  storageClassName: ""
+  volumeName: boingtrace-raw
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 20Gi } }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: processed
+spec:
+  storageClassName: ""
+  volumeName: boingtrace-processed
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 10Gi } }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: kicad
+spec:
+  storageClassName: ""
+  volumeName: boingtrace-kicad
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 10Gi } }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: logs
+spec:
+  storageClassName: ""
+  volumeName: boingtrace-logs
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 1Gi } }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: vendor
+spec:
+  storageClassName: ""
+  volumeName: boingtrace-vendor
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 1Gi } }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: gravel-store
+spec:
+  storageClassName: ""
+  volumeName: boingtrace-gravel-store
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 10Gi } }

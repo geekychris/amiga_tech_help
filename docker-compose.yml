@@ -1,5 +1,7 @@
 # docker compose definition for the amiga_knowledge stack.
 #
+# Local development. The mp2 deployment runs on Kubernetes — see k8s/.
+#
 # Three services:
 #   web     — the long-running FastAPI uvicorn server
 #   gravel  — the Rust graph + retrieval engine (gravel-server)
