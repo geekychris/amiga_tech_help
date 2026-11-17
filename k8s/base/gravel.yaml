@@ -1,0 +1,62 @@
+# gravel-server — the Rust graph + retrieval engine. Cluster-internal only;
+# the web pod reaches it as http://gravel:8766 and proxies the admin UI.
+#
+# Recreate (never two pods at once): the store is a single-writer on-disk
+# database.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gravel
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: gravel }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: gravel }
+    spec:
+      # Same UID/GID the compose file used, so the store stays owned by the
+      # host user and is editable without sudo.
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+      containers:
+        - name: gravel
+          image: gravel
+          env:
+            - { name: GRAVEL_SCHEMA, value: /app/schemas/boingtrace.toml }
+            - { name: GRAVEL_STORE,  value: /var/lib/gravel/store }
+            - { name: GRAVEL_BIND,   value: "0.0.0.0:8766" }
+            - { name: GRAVEL_WEB,    value: /app/static }
+            - name: RUST_LOG
+              valueFrom: { configMapKeyRef: { name: boingtrace-config, key: GRAVEL_LOG } }
+          ports:
+            - { name: http, containerPort: 8766 }
+          readinessProbe:
+            httpGet: { path: /v1/stats, port: http }
+            periodSeconds: 15
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: { path: /v1/stats, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 2Gi }
+          volumeMounts:
+            - { name: store, mountPath: /var/lib/gravel/store }
+      volumes:
+        - name: store
+          persistentVolumeClaim: { claimName: gravel-store }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gravel
+spec:
+  selector: { app.kubernetes.io/name: gravel }
+  ports:
+    - { name: http, port: 8766, targetPort: http }

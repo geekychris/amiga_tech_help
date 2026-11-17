@@ -4,29 +4,35 @@
 #
 #   spark  — LLM host. systemd units: ollama (:11434, what the app uses)
 #            and nemotron (llama.cpp server, :30000).
-#   mp2    — app host. docker compose: amiga-knowledge (web, :8765) and
-#            gravel-server (:8766, loopback only).
+#   mp2    — app host. microk8s, namespace `boingtrace`: Deployments
+#            amiga-knowledge (web, hostPort :8765) and gravel (:8766,
+#            cluster-internal). Liveness probes do the self-healing the old
+#            cron watchdog did. Manifests: k8s/; deploy: scripts/deploy_mp2.sh.
 #
 # Usage:
 #   scripts/stack.sh status            # one-screen health report (default)
-#   scripts/stack.sh restart web       # docker compose up -d --force-recreate web
+#   scripts/stack.sh restart web       # kubectl rollout restart
 #   scripts/stack.sh restart gravel
 #   scripts/stack.sh restart llm       # sudo systemctl restart ollama on spark (prompts)
 #   scripts/stack.sh restart nemotron
-#   scripts/stack.sh up                # docker compose up -d on mp2 (no rebuild)
-#   scripts/stack.sh logs [web|gravel|ollama|nemotron|watchdog]
-#   scripts/stack.sh install-watchdog  # cron job on mp2 that self-heals the containers
+#   scripts/stack.sh up                # scale both Deployments back to 1
+#   scripts/stack.sh down              # scale both to 0 (data untouched)
+#   scripts/stack.sh logs [web|gravel|ollama|nemotron]
+#   scripts/stack.sh embed             # Job: rebuild embeddings + vec index
+#   scripts/stack.sh setup             # Job: first-run scripts/install.sh
 #
 # Exit status of `status` is non-zero if anything the app needs is down,
 # so it can be used from cron / monitoring too.
 set -uo pipefail
 
-SPARK="${SPARK:-chris@spark.hitorro.com}"
-MP2="${MP2:-chris@mp2.hitorro.com}"
+SPARK="${SPARK:-chris@spark.local}"
+MP2="${MP2:-chris@mp2.local}"
 MP2_DIR="${MP2_DIR:-code/amiga_knowledge}"   # relative to remote $HOME
+KUBECTL="${KUBECTL:-microk8s kubectl}"
+NS="${NS:-boingtrace}"
 WEB_PORT="${WEB_PORT:-8765}"
-LLM_URL="${LLM_URL:-http://spark.hitorro.com:11434}"
-NEMOTRON_URL="${NEMOTRON_URL:-http://spark.hitorro.com:30000}"
+LLM_URL="${LLM_URL:-http://spark.local:11434}"
+NEMOTRON_URL="${NEMOTRON_URL:-http://spark.local:30000}"
 SSH_OPTS=(-o ConnectTimeout=8 -o BatchMode=yes)
 
 if [[ -t 1 ]]; then G=$'\e[32m'; R=$'\e[31m'; Y=$'\e[33m'; N=$'\e[0m'; else G= R= Y= N=; fi
@@ -58,15 +64,18 @@ status() {
 
   echo "mp2 (app host: $MP2)"
   if ! ssh "${SSH_OPTS[@]}" "$MP2" true 2>/dev/null; then bad "ssh to $MP2 failed"; return; fi
-  while read -r name state health; do
+  seen=0
+  while read -r name ready want image; do
     [[ -z "$name" ]] && continue
-    if [[ "$state" == running && ( "$health" == healthy || "$health" == none ) ]]; then
-      ok "container $name: $state ($health)"
+    seen=$((seen + 1))
+    if [[ "$want" != 0 && "$ready" == "$want" ]]; then
+      ok "deploy/$name: $ready/$want ready (${image##*/})"
     else
-      bad "container $name: $state ($health)"
+      bad "deploy/$name: $ready/$want ready (${image##*/})"
     fi
   done < <(ssh "${SSH_OPTS[@]}" "$MP2" \
-    'for c in amiga-knowledge gravel-server; do docker inspect -f "{{.Name}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}" $c 2>/dev/null | sed "s#^/##" || echo "$c missing -"; done')
+    "$KUBECTL -n $NS get deploy amiga-knowledge gravel --no-headers -o 'custom-columns=N:.metadata.name,R:.status.readyReplicas,W:.spec.replicas,I:.spec.template.spec.containers[0].image'" 2>/dev/null)
+  [[ $seen == 2 ]] || bad "expected 2 Deployments in namespace $NS, found $seen"
 
   h=$(ssh "${SSH_OPTS[@]}" "$MP2" "curl -fsS -m10 'http://127.0.0.1:$WEB_PORT/api/health?deep=1'" 2>/dev/null)
   if [[ -z "$h" ]]; then
@@ -92,42 +101,42 @@ sys.exit(0 if okall else 1)
 ' || FAIL=1
   fi
   echo
-  [[ $FAIL == 0 ]] && echo "${G}ALL OK${N}  →  http://mp2.hitorro.com:$WEB_PORT/" || echo "${R}PROBLEMS FOUND${N}"
+  [[ $FAIL == 0 ]] && echo "${G}ALL OK${N}  →  http://mp2.local:$WEB_PORT/" || echo "${R}PROBLEMS FOUND${N}"
   return $FAIL
 }
 
-compose() { ssh "${SSH_OPTS[@]}" "$MP2" "cd $MP2_DIR && docker compose $*"; }
+kc() { ssh "${SSH_OPTS[@]}" "$MP2" "$KUBECTL -n $NS $*"; }
+
+# Launch a Job from k8s/jobs/<name>.yaml on the image the web Deployment runs.
+job() {
+  local img
+  img=$(kc get deploy amiga-knowledge -o "jsonpath='{.spec.template.spec.containers[0].image}'") || exit 1
+  ssh "${SSH_OPTS[@]}" "$MP2" "sed 's#__IMAGE__#$img#' $MP2_DIR/k8s/jobs/$1.yaml | $KUBECTL create -f -"
+  echo "follow with: ssh $MP2 $KUBECTL -n $NS logs -f -l app.kubernetes.io/name=$1"
+}
 
 cmd="${1:-status}"; shift || true
 case "$cmd" in
   status) status; exit $? ;;
-  up)     compose up -d gravel web ;;
+  up)     kc scale deploy/gravel deploy/amiga-knowledge --replicas=1 ;;
+  down)   kc scale deploy/gravel deploy/amiga-knowledge --replicas=0 ;;
   restart)
     case "${1:-}" in
-      web)      compose up -d --force-recreate --no-deps web ;;
-      gravel)   compose up -d --force-recreate gravel ;;
+      web)      kc rollout restart deploy/amiga-knowledge && kc rollout status deploy/amiga-knowledge ;;
+      gravel)   kc rollout restart deploy/gravel && kc rollout status deploy/gravel ;;
       llm|ollama) ssh -t "$SPARK" "sudo systemctl restart ollama" ;;
       nemotron) ssh -t "$SPARK" "sudo systemctl restart nemotron" ;;
       *) echo "restart what? web | gravel | llm | nemotron" >&2; exit 2 ;;
     esac ;;
   logs)
     case "${1:-web}" in
-      web)      ssh "$MP2" "docker logs --tail 100 -f amiga-knowledge" ;;
-      gravel)   ssh "$MP2" "docker logs --tail 100 -f gravel-server" ;;
+      web)      ssh "$MP2" "$KUBECTL -n $NS logs --tail 100 -f deploy/amiga-knowledge" ;;
+      gravel)   ssh "$MP2" "$KUBECTL -n $NS logs --tail 100 -f deploy/gravel" ;;
       ollama)   ssh "$SPARK" "journalctl -u ollama -n 100 -f" ;;
       nemotron) ssh "$SPARK" "journalctl -u nemotron -n 100 -f" ;;
-      watchdog) ssh "$MP2" "tail -n 100 -f $MP2_DIR/../amiga-watchdog.log" ;;
     esac ;;
-  embed)
-    # (Re)build section embeddings + sqlite-vec index. Resumable: already
-    # embedded sections are skipped. Runs in its own container so a web
-    # restart doesn't kill it.
-    compose run -d --rm --no-deps --name ak-embed web \
-      sh -c "'python3 -u -m extract.embed && python3 -m api.vec'"
-    echo "started; follow with: ssh $MP2 docker logs -f ak-embed" ;;
-  install-watchdog)
-    ssh "$MP2" "chmod +x $MP2_DIR/scripts/watchdog.sh && \
-      ( crontab -l 2>/dev/null | grep -v 'amiga_knowledge/scripts/watchdog.sh'; \
-        echo '*/5 * * * * \$HOME/$MP2_DIR/scripts/watchdog.sh >> \$HOME/code/amiga-watchdog.log 2>&1' ) | crontab - && crontab -l" ;;
-  *) sed -n '2,24p' "$0"; exit 2 ;;
+  # Jobs run in their own pod, so a web restart doesn't kill them.
+  embed)  job embed ;;   # resumable: already-embedded sections are skipped
+  setup)  job setup ;;
+  *) sed -n '2,26p' "$0"; exit 2 ;;
 esac

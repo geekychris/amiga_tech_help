@@ -53,24 +53,19 @@ helper.
 ### Deploying to mp2
 
 ```bash
-rsync -av --no-perms --no-owner --no-group \
-  kicad/_inventory.py extract/board_positions.py extract/kicad_sheets.py scripts/setup_kicad.sh viewer/index.html \
-  mp2.hitorro.com:~/amiga_knowledge/ --relative
+scripts/deploy_mp2.sh   # ship the code changes as a new image
 
-ssh mp2.hitorro.com 'DOCKER_HOST=unix:///var/run/docker.sock DOCKER_CONFIG=$HOME/.docker-amiga docker compose build web && \
-  DOCKER_HOST=unix:///var/run/docker.sock DOCKER_CONFIG=$HOME/.docker-amiga docker exec amiga-knowledge bash -c "
+ssh mp2.local 'microk8s kubectl -n boingtrace exec deploy/amiga-knowledge -- bash -c "
     cd /app/kicad && git clone --depth=1 https://github.com/.../MyAmigaBoard.git my-board
     python3 /app/kicad/_inventory.py
     python3 -m extract.board_positions
     python3 -m extract.kicad_sheets
     python3 /app/kicad/_build_svg_cache.py
-  " && \
-  DOCKER_HOST=unix:///var/run/docker.sock DOCKER_CONFIG=$HOME/.docker-amiga docker compose up -d web'
+  "'
 ```
 
-The bind-mounted `/home/chris/amiga-data/kicad` is owned by root from
-the container's perspective — `docker exec` (which runs as root in
-the container) is what writes to it.
+`/home/chris/amiga-data/kicad` is root-owned on the host. The web pod
+runs as root, so `kubectl exec` can write to it.
 
 ## Add a chip alias
 
@@ -207,6 +202,8 @@ KiCad 9; you can run the upgrade inside it:
 
 ```bash
 docker compose exec web bash scripts/upgrade_kicad_pcbs.sh /app/kicad/<board>
+# on mp2 (Kubernetes):
+microk8s kubectl -n boingtrace exec deploy/amiga-knowledge -- bash scripts/upgrade_kicad_pcbs.sh /app/kicad/<board>
 ```
 
 ## Add an annotation field

@@ -1,0 +1,71 @@
+# amiga-knowledge — the BoingTrace FastAPI server (viewer + API).
+#
+# Exposed on the node as :8765 via hostPort so the URL stays
+# http://<host>.local:8765/ exactly as under docker compose. `.local` names
+# (spark.local for Ollama) resolve through cluster DNS, which on mp2
+# forwards the `local` zone to an mDNS bridge — no avahi socket mount.
+#
+# Recreate: sqlite databases under processed/ and the hostPort both want a
+# single pod.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: amiga-knowledge
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app.kubernetes.io/name: amiga-knowledge }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: amiga-knowledge }
+    spec:
+      # Runs as root like the compose container did: most of processed/
+      # (knowledge.sqlite, auth.sqlite, .secret_key) and kicad/ is
+      # root-owned on the host.
+      containers:
+        - name: web
+          image: amiga-knowledge
+          command: ["uvicorn", "api.server:app", "--host", "0.0.0.0", "--port", "8765"]
+          envFrom:
+            - configMapRef: { name: boingtrace-config }
+          ports:
+            - { name: http, containerPort: 8765, hostPort: 8765 }
+          startupProbe:
+            httpGet: { path: /api/health, port: http }
+            periodSeconds: 5
+            failureThreshold: 36        # up to 3 min for first boot
+          readinessProbe:
+            httpGet: { path: /api/health, port: http }
+            periodSeconds: 15
+            timeoutSeconds: 5
+          # Replaces scripts/watchdog.sh: a wedged uvicorn gets restarted.
+          livenessProbe:
+            httpGet: { path: /api/health, port: http }
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 4Gi }     # kicad-cli SVG renders spike
+          volumeMounts:
+            - { name: raw,       mountPath: /app/raw }
+            - { name: processed, mountPath: /app/processed }
+            - { name: kicad,     mountPath: /app/kicad }
+            - { name: logs,      mountPath: /app/logs }
+            - { name: vendor,    mountPath: /app/viewer/vendor }
+      volumes:
+        - { name: raw,       persistentVolumeClaim: { claimName: raw } }
+        - { name: processed, persistentVolumeClaim: { claimName: processed } }
+        - { name: kicad,     persistentVolumeClaim: { claimName: kicad } }
+        - { name: logs,      persistentVolumeClaim: { claimName: logs } }
+        - { name: vendor,    persistentVolumeClaim: { claimName: vendor } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: amiga-knowledge
+spec:
+  selector: { app.kubernetes.io/name: amiga-knowledge }
+  ports:
+    - { name: http, port: 8765, targetPort: http }

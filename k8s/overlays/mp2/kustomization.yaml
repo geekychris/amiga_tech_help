@@ -1,0 +1,17 @@
+# mp2.local (single-node microk8s). Images come from the microk8s registry
+# addon on localhost:32000; scripts/deploy_mp2.sh builds + pushes them and
+# swaps `latest` for the build's tag at apply time.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+  - volumes.yaml
+
+images:
+  - name: amiga-knowledge
+    newName: localhost:32000/boingtrace/amiga-knowledge
+    newTag: latest
+  - name: gravel
+    newName: localhost:32000/boingtrace/gravel
+    newTag: latest

@@ -35,6 +35,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         python3 python3-pip python3-venv \
         tzdata \
         libnss-mdns avahi-utils \
+        libatomic1 \
     && add-apt-repository -y ppa:kicad/kicad-9.0-releases \
     && apt-get update \
     && apt-get install -y --no-install-recommends kicad \
