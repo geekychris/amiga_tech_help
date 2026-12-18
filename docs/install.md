@@ -67,14 +67,19 @@ BOINGTRACE_SECRET_KEY=$(head -c 32 /dev/urandom | base64) \
   uvicorn api.server:app --host 127.0.0.1 --port 8765 --reload
 ```
 
-Visit `http://127.0.0.1:8765/viewer/`. On first boot, the log line
-"bootstrapped admin user 'admin' with password '<token>' — change it on
-first login" prints the bootstrap admin password to stderr. Note it.
+Visit `http://127.0.0.1:8765/viewer/`. Set `BOINGTRACE_ADMIN_PASSWORD`
+(min 8 chars) before the first start: it becomes the password of the
+bootstrap user `admin` (changed at first login). No password is generated
+or printed; without the variable, and with no existing admin, no admin is
+created and an error is logged. To use single sign-on instead, see
+"Sign-in" in the README.
 
 ### Local env vars
 
 | Var | Default | Purpose |
 |-----|---------|---------|
+| `BOINGTRACE_ADMIN_PASSWORD` | unset | first-run `admin` password (min 8 chars); never logged |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`, … | unset | optional OIDC sign-in, see README "Sign-in" |
 | `BOINGTRACE_SECRET_KEY` | generated → `processed/.secret_key` | HMAC secret for the session cookie |
 | `OLLAMA_URL` | `http://127.0.0.1:11434` | Ollama base URL |
 | `CHAT_MODEL` | `llama3.2:latest` | model for `/api/advise` |
@@ -274,9 +279,10 @@ embeddings) survive — `api.db.build` drops only corpus tables.
 ### Add a new admin
 
 ```bash
-docker compose exec web python3 -c "
+docker compose exec -e ALICE_TEMP_PW web python3 -c "
+import os
 from api import auth
-u = auth.create_user('alice', 'alice-temp-pw', 'Alice', is_admin=True)
+u = auth.create_user('alice', os.environ['ALICE_TEMP_PW'], 'Alice', is_admin=True)
 print(u)
 "
 ```

@@ -112,6 +112,11 @@
 
   <div class="err" id="err"></div>
 
+  <div id="sso" style="display:none;margin-bottom:16px">
+    <a id="sso-link" class="cta" style="display:block;text-align:center;background:#234;color:#9df;padding:10px;border-radius:6px;text-decoration:none;border:1px solid #345;font-weight:600"
+       href="/auth/oidc/login">Sign in with SSO</a>
+  </div>
+
   <form id="login-form" autocomplete="on">
     <label>Username
       <input type="text" id="username" name="username" autocomplete="username" autofocus required>
@@ -191,6 +196,39 @@ Thanks!
   document.getElementById('request-link').href =
     `mailto:chris@hitorro.com?subject=${subject}&body=${body}`;
 
+  // ---- sign-in options: SSO button and/or password form, per server config
+  (async () => {
+    const q = new URL(location.href).searchParams;
+    const e = q.get('error');
+    if (e) { errEl0().textContent = e; errEl0().style.display = 'block'; }
+    try {
+      const cfg = await (await fetch('/api/auth/config')).json();
+      if (cfg.oidc) {
+        document.getElementById('sso').style.display = 'block';
+        const nx = q.get('next');
+        if (nx) document.getElementById('sso-link').href =
+          '/auth/oidc/login?next=' + encodeURIComponent(safeNext(nx));
+      }
+      if (!cfg.local_login) {
+        document.getElementById('login-form').style.display = 'none';
+        document.querySelector('.divider').style.display = 'none';
+        document.querySelector('.request').style.display = 'none';
+      }
+    } catch (_) { /* older server: keep the password form */ }
+  })();
+  function errEl0() { return document.getElementById('err'); }
+
+  // Where to go after signing in: a same-origin relative path only (the
+  // server applies the same rule to OIDC). Anything else, such as
+  // https://evil, //evil, /\evil, javascript:..., or a path with
+  // whitespace or control characters, goes to /viewer/.
+  function safeNext(nx) {
+    if (typeof nx !== 'string' || nx.length === 0 || nx.length > 2048) return '/viewer/';
+    if (nx[0] !== '/' || nx[1] === '/' || nx[1] === '\\') return '/viewer/';
+    if (/[\\\x00-\x20\x7f]/.test(nx)) return '/viewer/';
+    return nx;
+  }
+
   // ---- state machine: single submit handler, current mode decides path
   //
   // Previously two handlers were attached (addEventListener for the login
@@ -263,8 +301,7 @@ Thanks!
         showForceChange();
         return;
       }
-      const next = new URL(location.href).searchParams.get('next') || '/viewer/';
-      location.href = next;
+      location.href = safeNext(new URL(location.href).searchParams.get('next'));
     } catch (err) {
       console.error('[login] login failed', err);
       showErr(err.message);
@@ -354,8 +391,7 @@ Thanks!
           : String(detail));
       }
       console.log('[login] change-password OK; redirecting');
-      const next = new URL(location.href).searchParams.get('next') || '/viewer/';
-      location.href = next;
+      location.href = safeNext(new URL(location.href).searchParams.get('next'));
     } catch (err) {
       console.error('[login] change-password failed', err);
       showErr(err.message);

@@ -7,6 +7,8 @@ lxml>=5.0
 pdfplumber>=0.11
 bcrypt>=4.0          # password hashing for the login system
 python-multipart>=0.0.9    # FastAPI form parsing (login POST)
+httpx>=0.27          # OIDC discovery/token calls + FastAPI TestClient
+PyJWT[crypto]>=2.8   # OIDC id_token verification (JWKS)
 
 # Crawl — only needed when you re-run the spiders.
 scrapy>=2.10

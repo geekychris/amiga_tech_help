@@ -29,6 +29,16 @@ spec:
           command: ["uvicorn", "api.server:app", "--host", "0.0.0.0", "--port", "8765"]
           envFrom:
             - configMapRef: { name: boingtrace-config }
+          env:
+            # First-run password for local account 'admin' (min 8 chars).
+            # Optional: create with
+            #   kubectl -n boingtrace create secret generic boingtrace-admin \
+            #     --from-literal=password=...
+            # It is never generated or logged. Not needed once an admin exists
+            # or when signing in through OIDC only.
+            - name: BOINGTRACE_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: boingtrace-admin, key: password, optional: true }
           ports:
             - { name: http, containerPort: 8765, hostPort: 8765 }
           startupProbe:

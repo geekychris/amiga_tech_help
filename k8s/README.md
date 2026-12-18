@@ -11,6 +11,7 @@ k8s/
     gravel.yaml         gravel-server, ClusterIP gravel:8766
     pvcs.yaml           raw, processed, kicad, logs, vendor, gravel-store
   overlays/mp2/         registry image names + hostPath PVs over ~/amiga-data
+  overlays/hitorro/     mp2 + OIDC sign-in against the site's shared login
   jobs/                 on-demand Jobs (embed, setup) — not in the kustomization
 ```
 
@@ -39,6 +40,31 @@ scripts/stack.sh logs web
 scripts/stack.sh embed           # rebuild embeddings as a Job
 ssh mp2.local microk8s kubectl -n boingtrace get all
 ```
+
+## Sign-in: local accounts or OIDC
+
+The base is provider-neutral: local accounts, with the first `admin`
+password optionally taken from Secret `boingtrace-admin` (key `password`,
+min 8 chars; never generated or logged).
+
+The `hitorro` overlay (mp2 + OIDC) signs users in through the site's
+Access console. Cutover, after review:
+
+```
+scripts/register-access-app.sh --dry-run   # what it will do
+scripts/register-access-app.sh             # Secret boingschema-oidc on mp2 + client in Access
+OVERLAY=hitorro scripts/deploy_mp2.sh
+```
+
+The overlay points `auth.hitorro.com` at mp2 inside the pod (`hostAliases`)
+and sets `OIDC_BACKCHANNEL_URL=https://auth.hitorro.com:8443`, the login
+service's LAN port there, for the server-to-server calls.
+
+Grant users `viewer`/`editor`/`admin` in Access. The proxy route stays
+`exposure: public`: the app does its own sign-in. Password login is off in
+this overlay; add `LOCAL_LOGIN=true` to the patch for break-glass access.
+Rollback: `OVERLAY=mp2 scripts/deploy_mp2.sh` (local accounts again; no
+data changes).
 
 ## One-time cutover from docker compose
 

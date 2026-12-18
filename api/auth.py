@@ -11,8 +11,11 @@ Design goals (deliberately small):
     container doesn't invalidate every cookie.
   - bcrypt for password hashing.
   - bootstrap_admin() runs on first start: if no admin exists, creates
-    user 'admin' with password from BOINGTRACE_ADMIN_PASSWORD env (or
-    a generated one written to logs).
+    user 'admin' with the password from BOINGTRACE_ADMIN_PASSWORD. No
+    password is ever generated or logged; without the env var no admin
+    is created.
+  - Optional OIDC sign-in (api/oidc.py) maps an identity (issuer, sub) to
+    a local profile via upsert_oidc_user(); the session cookie is the same.
 
 The cookie format:
     bt_session=<user_id>.<expires_at>.<hmac_b64>
@@ -240,6 +243,15 @@ def ensure_schema() -> None:
         conn.execute("ALTER TABLE users ADD COLUMN session_secret TEXT")
         conn.commit()
         log.warning("auth: added users.session_secret column")
+    # OIDC identity binding: (issuer, sub) identifies the person, never the
+    # username. Nullable, so local accounts are unaffected.
+    for col in ("oidc_issuer", "oidc_sub"):
+        if col not in cols:
+            conn.execute(f"ALTER TABLE users ADD COLUMN {col} TEXT")
+            conn.commit()
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_oidc "
+                 "ON users(oidc_issuer, oidc_sub) WHERE oidc_sub IS NOT NULL")
+    conn.commit()
     # Backfill any user with NULL/empty session_secret.
     missing = [r[0] for r in conn.execute(
         "SELECT id FROM users WHERE session_secret IS NULL OR session_secret = ''"
@@ -263,26 +275,58 @@ def ensure_schema() -> None:
     conn.commit()
 
 
+def oidc_enabled() -> bool:
+    """True when OIDC sign-in is configured (issuer + client id set)."""
+    return bool(os.environ.get("OIDC_ISSUER", "").strip()
+                and os.environ.get("OIDC_CLIENT_ID", "").strip())
+
+
+def local_login_enabled() -> bool:
+    """Password login is on unless OIDC is configured; with OIDC it needs
+    LOCAL_LOGIN=true."""
+    if not oidc_enabled():
+        return True
+    return os.environ.get("LOCAL_LOGIN", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+MIN_ADMIN_PASSWORD = 8
+
+
 def bootstrap_admin() -> None:
-    """Make sure there's at least one admin. Idempotent."""
+    """Make sure there's at least one admin. Idempotent.
+
+    The password comes only from BOINGTRACE_ADMIN_PASSWORD. It is never
+    generated and never written to a log. Without it (and no existing
+    admin) nothing is created."""
+    if not local_login_enabled():
+        return   # OIDC-only: admins come from the role claim
     conn = connect()
     n = conn.execute("SELECT COUNT(*) FROM users WHERE is_admin = 1 AND is_active = 1").fetchone()[0]
     if n:
         return
-    pw = os.environ.get("BOINGTRACE_ADMIN_PASSWORD") or secrets.token_urlsafe(16)
-    hashed = bcrypt.hashpw(pw.encode(), bcrypt.gensalt()).decode()
-    sess_secret = _b64(secrets.token_bytes(32))
+    pw = os.environ.get("BOINGTRACE_ADMIN_PASSWORD", "")
+    if not pw:
+        log.error("BOOTSTRAP: no admin user exists and BOINGTRACE_ADMIN_PASSWORD is not set; "
+                  "set it (min %d chars) and restart to create the 'admin' account.",
+                  MIN_ADMIN_PASSWORD)
+        return
+    if len(pw) < MIN_ADMIN_PASSWORD:
+        log.error("BOOTSTRAP: BOINGTRACE_ADMIN_PASSWORD is shorter than %d chars; "
+                  "admin user not created.", MIN_ADMIN_PASSWORD)
+        return
+    if conn.execute("SELECT 1 FROM users WHERE username = 'admin'").fetchone():
+        log.error("BOOTSTRAP: a non-admin user named 'admin' already exists; admin not created.")
+        return
     conn.execute(
         "INSERT INTO users (username, display_name, password_hash, is_admin, must_change_password, "
         "                   is_active, created_at, session_secret) "
         "VALUES (?, ?, ?, 1, 1, 1, ?, ?)",
-        ("admin", "Administrator", hashed, int(time.time()), sess_secret)
+        ("admin", "Administrator", hash_password(pw), int(time.time()),
+         _b64(secrets.token_bytes(32)))
     )
     conn.commit()
-    log.warning("=" * 60)
-    log.warning("BOOTSTRAP: created admin user 'admin' with password: %s", pw)
-    log.warning("Change it immediately via the Account page after first login.")
-    log.warning("=" * 60)
+    log.warning("BOOTSTRAP: created admin user 'admin' from BOINGTRACE_ADMIN_PASSWORD "
+                "(must change password at first login).")
 
 
 # --------------------------------------------------------------------------
@@ -331,7 +375,7 @@ def rehash_password(user_id: int, pw: str) -> None:
 def get_user(user_id: int) -> Optional[dict]:
     row = connect().execute(
         "SELECT id, username, display_name, email, is_admin, must_change_password, "
-        "       is_active, created_at, last_seen "
+        "       is_active, created_at, last_seen, oidc_issuer, oidc_sub "
         "FROM users WHERE id = ?", (user_id,)
     ).fetchone()
     return dict(row) if row else None
@@ -343,6 +387,53 @@ def get_user_by_username(username: str) -> Optional[dict]:
         (username,)
     ).fetchone()
     return dict(row) if row else None
+
+
+def get_user_by_oidc(issuer: str, sub: str) -> Optional[dict]:
+    row = connect().execute(
+        "SELECT * FROM users WHERE oidc_issuer = ? AND oidc_sub = ?", (issuer, sub)
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def _sanitize_username(raw: str) -> str:
+    out = "".join(c if (c.isalnum() or c in "._-") else "_" for c in (raw or "").strip())
+    return out[:64].strip("._-") or ""
+
+
+def upsert_oidc_user(issuer: str, sub: str, preferred_username: str = "",
+                     email: str = "", display_name: str = "",
+                     is_admin: bool = False) -> dict:
+    """Find the profile for (issuer, sub), creating it on first sign-in, and
+    re-sync is_admin / email / display_name. Matching is by identity only,
+    never by username, so an IdP user called 'admin' cannot become the
+    local admin. OIDC profiles get an unusable password hash."""
+    conn = connect()
+    row = get_user_by_oidc(issuer, sub)
+    if row:
+        conn.execute(
+            "UPDATE users SET is_admin = ?, email = ?, display_name = ? WHERE id = ?",
+            (1 if is_admin else 0, email or row.get("email") or "",
+             display_name or row.get("display_name") or row["username"], row["id"]))
+        conn.commit()
+        return get_user(row["id"])
+    base = (_sanitize_username(preferred_username)
+            or _sanitize_username((email or "").split("@")[0])
+            or _sanitize_username(sub) or "user")
+    name, i = base, 1
+    while conn.execute("SELECT 1 FROM users WHERE username = ?", (name,)).fetchone():
+        i += 1
+        name = f"{base}-{i}"
+    cur = conn.execute(
+        "INSERT INTO users (username, display_name, email, password_hash, is_admin, "
+        "                   must_change_password, is_active, created_at, session_secret, "
+        "                   oidc_issuer, oidc_sub) "
+        "VALUES (?,?,?,?,?,0,1,?,?,?,?)",
+        (name, display_name or preferred_username or name, email or "", "!",
+         1 if is_admin else 0, int(time.time()), _b64(secrets.token_bytes(32)),
+         issuer, sub))
+    conn.commit()
+    return get_user(cur.lastrowid)
 
 
 def touch_last_seen(user_id: int) -> None:
