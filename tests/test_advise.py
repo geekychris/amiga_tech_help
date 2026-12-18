@@ -26,8 +26,28 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from api.advise import advise
-from api.db import connect
+from api import llm as _llm
+
+
+def _skip_reason() -> str | None:
+    """These tests need the built corpus and a live Ollama."""
+    db = ROOT / "processed" / "knowledge.sqlite"
+    if not db.exists():
+        return f"{db} missing (build it with `python -m api.db`)"
+    try:
+        import httpx
+        httpx.get(_llm.OLLAMA_URL + "/api/tags", timeout=2).raise_for_status()
+    except Exception as e:  # noqa: BLE001 - any failure means "not reachable"
+        return f"Ollama not reachable at {_llm.OLLAMA_URL} ({type(e).__name__})"
+    return None
+
+
+_reason = _skip_reason()
+if _reason:
+    pytest.skip(_reason, allow_module_level=True)
+
+from api.advise import advise  # noqa: E402
+from api.db import connect  # noqa: E402
 
 
 def _all_refdes_for(model: str) -> set[str]:

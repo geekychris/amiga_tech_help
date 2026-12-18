@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 def client(tmp_path, monkeypatch):
     db_path = tmp_path / "knowledge.sqlite"
 
-    from api import annotations as anno_mod, server as srv
+    from api import advise as advise_mod, annotations as anno_mod, server as srv
 
     def fake_connect():
         c = sqlite3.connect(db_path)
@@ -24,7 +24,17 @@ def client(tmp_path, monkeypatch):
 
     monkeypatch.setattr(srv, "connect", fake_connect)
     monkeypatch.setattr(anno_mod, "connect", fake_connect)
+    # advise() imported its own `connect`; point it at the temp DB too.
+    monkeypatch.setattr(advise_mod, "connect", fake_connect)
     anno_mod.ensure_schema()
+
+    # Ground-truth table advise() reads (same DDL as api/db.py).
+    with fake_connect() as c:
+        c.execute("""CREATE TABLE IF NOT EXISTS schematic_refdes (
+            model TEXT NOT NULL, refdes TEXT NOT NULL, pdf_file TEXT NOT NULL,
+            PRIMARY KEY (model, refdes, pdf_file))""")
+        c.execute("INSERT OR IGNORE INTO schematic_refdes VALUES "
+                  "('A4000', 'U175', 'a4000.pdf')")
 
     # Seed three notes — two on U175 across boards, one on R10.
     anno_mod.create(board="a4k",         refdes="U175",
