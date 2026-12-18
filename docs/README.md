@@ -11,6 +11,7 @@ new; jump straight to the file you need otherwise.
 
 | File | What's in it |
 |------|--------------|
+| [tour.md](tour.md) | Screenshot tour: Ask AI, search, the crawled corpus and graph, converted boards and schematics. |
 | [architecture.md](architecture.md) | System overview, components, data flow, request lifecycle, persistence layout. Start here. |
 | [install.md](install.md) | Local dev setup, Docker on Linux, mp2 deployment, env vars, secrets, first admin. |
 | [extending.md](extending.md) | Cookbook: add a board, a chip alias, a model code, a crawler, a feature flag, an admin page. |
