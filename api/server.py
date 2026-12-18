@@ -540,6 +540,8 @@ async def request_logger(request: Request, call_next):
     if not skip:
         dt_ms = (time.perf_counter() - t0) * 1000
         q = ("?" + request.url.query) if request.url.query else ""
+        if path.startswith("/auth/oidc/") and q:
+            q = "?<redacted>"   # authorization code + state: never logged
         log.info("%s %s%s -> %d  (%.0f ms)",
                  request.method, path, q, response.status_code, dt_ms)
     return response

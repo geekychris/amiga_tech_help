@@ -16,6 +16,11 @@ Environment:
   OIDC_USER_ROLES          roles that grant access.   Default "viewer,editor,admin"
   OIDC_ADMIN_ROLES         roles that grant admin.    Default "admin"
   OIDC_REDIRECT_URI        callback URL; default derived from the request.
+  OIDC_BACKCHANNEL_URL     optional base URL the server uses to reach the
+                           provider (discovery, token, JWKS, userinfo) when
+                           the issuer's public address isn't reachable from
+                           here. Browsers still go to the issuer, and the
+                           issuer in tokens is still OIDC_ISSUER.
 
 OIDC is enabled iff OIDC_ISSUER and OIDC_CLIENT_ID are set.
 
@@ -46,6 +51,7 @@ STATE_COOKIE = "bt_oidc"
 STATE_TTL = 600
 HTTP_TIMEOUT = 10.0
 DISCOVERY_TTL = 3600
+CLOCK_SKEW = 60          # seconds of leeway for exp / iat / nbf
 ASYMMETRIC_ALGS = ["RS256", "RS384", "RS512", "ES256", "ES384", "ES512",
                    "PS256", "PS384", "PS512"]
 
@@ -90,6 +96,7 @@ def config() -> Optional[dict]:
         "user_roles": set(_split(os.environ.get("OIDC_USER_ROLES", "viewer,editor,admin"))),
         "admin_roles": set(_split(os.environ.get("OIDC_ADMIN_ROLES", "admin"))),
         "redirect_uri": os.environ.get("OIDC_REDIRECT_URI", "").strip(),
+        "backchannel": os.environ.get("OIDC_BACKCHANNEL_URL", "").strip().rstrip("/"),
     }
 
 
@@ -112,18 +119,32 @@ def _get_json(url: str, **kw) -> dict:
         raise OIDCError("could not reach the identity provider", 502) from e
 
 
+def _to_backchannel(cfg: dict, url: str) -> str:
+    """Rewrite a server-side endpoint under the issuer to the back-channel
+    base. URLs elsewhere are left alone."""
+    bc, iss = cfg.get("backchannel"), cfg["issuer"].rstrip("/")
+    if bc and (url == iss or url.startswith(iss + "/")):
+        return bc + url[len(iss):]
+    return url
+
+
 def discovery(cfg: dict) -> dict:
-    ent = _cache.get(("disc", cfg["issuer"]))
+    ck = ("disc", cfg["issuer"], cfg.get("backchannel", ""))
+    ent = _cache.get(ck)
     if ent and ent[0] > time.time():
         return ent[1]
-    url = cfg["issuer"].rstrip("/") + "/.well-known/openid-configuration"
-    doc = _get_json(url)
+    url = _to_backchannel(cfg, cfg["issuer"].rstrip("/") + "/.well-known/openid-configuration")
+    doc = dict(_get_json(url))
     if str(doc.get("issuer", "")).rstrip("/") != cfg["issuer"].rstrip("/"):
         raise OIDCError("identity provider issuer mismatch", 502)
     for k in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
         if not doc.get(k):
             raise OIDCError(f"identity provider discovery lacks {k}", 502)
-    _cache[("disc", cfg["issuer"])] = (time.time() + DISCOVERY_TTL, doc)
+    # Server-side endpoints only; the authorization endpoint is for browsers.
+    for k in ("token_endpoint", "jwks_uri", "userinfo_endpoint"):
+        if doc.get(k):
+            doc[k] = _to_backchannel(cfg, str(doc[k]))
+    _cache[ck] = (time.time() + DISCOVERY_TTL, doc)
     return doc
 
 
@@ -164,9 +185,13 @@ def _unsign(value: str) -> Optional[dict]:
 
 
 def safe_next(nxt: Optional[str]) -> str:
-    """Same-site relative paths only."""
-    if (nxt and nxt.startswith("/") and not nxt.startswith("//")
-            and "\\" not in nxt and "\n" not in nxt and "\r" not in nxt):
+    """Same-origin relative paths only: one leading '/', no second '/' or
+    '\\' after it, no whitespace or control characters (browsers drop tabs
+    and newlines, which would turn '/\t/evil' into '//evil'), max 2 KB."""
+    if (isinstance(nxt, str) and 0 < len(nxt) <= 2048 and nxt[0] == "/"
+            and (len(nxt) == 1 or nxt[1] not in "/\\")
+            and "\\" not in nxt
+            and not any(ord(c) < 0x21 or ord(c) == 0x7f for c in nxt)):
         return nxt
     return "/"
 
@@ -250,7 +275,9 @@ def _verify_id_token(cfg: dict, doc: dict, token: str, nonce: str) -> dict:
     def find(jw: dict):
         keys = jw.get("keys", [])
         cands = [k for k in keys if kid is None or k.get("kid") == kid]
-        cands = [k for k in cands if k.get("use", "sig") == "sig"]
+        cands = [k for k in cands if k.get("use", "sig") == "sig"
+                 and k.get("kty") in ("RSA", "EC", "OKP")
+                 and k.get("alg", alg) == alg]
         if kid is None and len(cands) != 1:
             return None
         return cands[0] if cands else None
@@ -262,8 +289,10 @@ def _verify_id_token(cfg: dict, doc: dict, token: str, nonce: str) -> dict:
         key = jwt.PyJWK(jwk).key
         claims = jwt.decode(
             token, key, algorithms=[alg], audience=cfg["client_id"],
-            issuer=doc["issuer"],
-            options={"require": ["exp", "iss", "aud", "sub"]})
+            issuer=doc["issuer"],   # checked against OIDC_ISSUER at discovery
+            leeway=CLOCK_SKEW,
+            options={"require": ["exp", "iat", "iss", "aud", "sub"],
+                     "verify_exp": True, "verify_iat": True, "verify_nbf": True})
     except (jwt.PyJWTError, ValueError, KeyError) as e:
         log.warning("oidc: id_token rejected: %s", type(e).__name__)
         raise OIDCError("id_token validation failed", 400) from e

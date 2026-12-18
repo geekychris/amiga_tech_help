@@ -1,106 +1,88 @@
 #!/usr/bin/env bash
-# Register Boing Schema as an OIDC client in the site's Access console and
-# store the client secret as a Kubernetes Secret.
+# Register Boing Schema as an OIDC client with the site's cloud-stack Access
+# console, the same way cloud-stack's own app deploys do
+# (cloud-stack deploy/lib/oidc.sh, docs/ACCESS.md):
 #
-#   ACCESS_URL=https://<access-console> ACCESS_ADMIN_TOKEN=... \
-#     scripts/register-access-app.sh [--dry-run]
+#   1. make the client secret as a Kubernetes Secret in the app's namespace,
+#      on the app's host, if it doesn't exist yet (never printed or copied);
+#   2. read its SHA-256 there;
+#   3. PUT /v1/access/apps/<client id> with the app's name, roles, redirect
+#      URIs and that hash, through the cloud-stack api pod (which holds the
+#      API token), so no secret or token leaves either host.
 #
-# Inputs (environment):
-#   ACCESS_URL             base URL of the Access console            (required)
-#   ACCESS_ADMIN_TOKEN     admin API token                           (required unless --dry-run)
-#   ACCESS_ADMIN_TOKEN_FILE  file holding the token (alternative)
-#   CLIENT_ID              default boingschema
-#   REDIRECT_URI           default https://boingschema.hitorro.com/auth/oidc/callback
-#   NAMESPACE              default boingtrace
-#   SECRET_NAME            default boingschema-oidc  (key: client-secret)
-#   KUBECTL                default "kubectl"  (e.g. "microk8s kubectl")
+#   scripts/register-access-app.sh [--dry-run]
 #
-# Idempotent: an existing client is updated, not duplicated. The secret is
-# never printed.
+# Settings (environment; defaults are the Belmont site):
+#   APP_SSH          ssh target of the app's host         (default chris@mp2.local)
+#   APP_KUBECTL      kubectl there                       (default "microk8s kubectl")
+#   NAMESPACE        the app's namespace                 (default boingtrace)
+#   SECRET_NAME      Secret holding key client-secret    (default boingschema-oidc)
+#   CS_SSH           ssh target of the site's cloud-stack (default chris@192.168.1.177)
+#   CS_KUBECTL       kubectl there                       (default kubectl)
+#   CS_NAMESPACE     cloud-stack's namespace             (default cloudstack)
+#   CLIENT_ID        default boingschema
+#   APP_URL          default https://boingschema.hitorro.com
+#
+# Idempotent: an existing Secret is kept, and the PUT updates the client.
+# Rotating: delete the Secret and rerun, then restart the web pod.
 set -euo pipefail
 
 DRY_RUN=0
 [[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
 
-ACCESS_URL="${ACCESS_URL:-https://access.example.invalid}"
-CLIENT_ID="${CLIENT_ID:-boingschema}"
-REDIRECT_URI="${REDIRECT_URI:-https://boingschema.hitorro.com/auth/oidc/callback}"
-ROLES=(viewer editor admin)
+APP_SSH="${APP_SSH:-chris@mp2.local}"
+APP_KUBECTL="${APP_KUBECTL:-microk8s kubectl}"
 NAMESPACE="${NAMESPACE:-boingtrace}"
 SECRET_NAME="${SECRET_NAME:-boingschema-oidc}"
-KUBECTL="${KUBECTL:-kubectl}"
+CS_SSH="${CS_SSH:-chris@192.168.1.177}"
+CS_KUBECTL="${CS_KUBECTL:-kubectl}"
+CS_NAMESPACE="${CS_NAMESPACE:-cloudstack}"
+CLIENT_ID="${CLIENT_ID:-boingschema}"
+APP_URL="${APP_URL:-https://boingschema.hitorro.com}"
+APP_URL="${APP_URL%/}"
 
-if [[ -n "${ACCESS_ADMIN_TOKEN_FILE:-}" ]]; then
-  ACCESS_ADMIN_TOKEN="$(<"$ACCESS_ADMIN_TOKEN_FILE")"
-fi
-ACCESS_ADMIN_TOKEN="${ACCESS_ADMIN_TOKEN:-}"
-if [[ $DRY_RUN == 0 ]]; then
-  [[ -n "${ACCESS_URL:-}" && "$ACCESS_URL" != *example.invalid ]] || { echo "ACCESS_URL is required" >&2; exit 2; }
-  [[ -n "$ACCESS_ADMIN_TOKEN" ]] || { echo "ACCESS_ADMIN_TOKEN (or _FILE) is required" >&2; exit 2; }
-fi
+[[ "$CLIENT_ID" =~ ^[a-z0-9-]+$ ]] || { echo "CLIENT_ID must be a DNS label: $CLIENT_ID" >&2; exit 2; }
+[[ "$APP_URL" =~ ^https://[a-z0-9.-]+(:[0-9]+)?$ ]] || { echo "APP_URL must be https://host[:port]: $APP_URL" >&2; exit 2; }
 
-roles_json() { printf '"%s",' "${ROLES[@]}" | sed 's/,$//'; }
-CLIENT_JSON="{\"client_id\":\"$CLIENT_ID\",\"name\":\"Boing Schema\",\"redirect_uris\":[\"$REDIRECT_URI\"],\"roles\":[$(roles_json)],\"grant_types\":[\"authorization_code\"],\"pkce\":\"S256\"}"
-
-# ===========================================================================
-# ACCESS CONSOLE API  -- ASSUMED, NOT VERIFIED.
-# The endpoint paths and payloads below are assumptions: Procure's
-# register-access-app.sh (the reference) was not available when this was
-# written. Before the live run, diff this block against Procure's script and
-# correct the paths / JSON field names. Everything else in this file is
-# independent of the Access API.
-# ===========================================================================
-access_api() {  # method path [json-body]
-  local method="$1" path="$2" body="${3:-}"
-  local args=(-sS --fail-with-body -X "$method" -H "Authorization: Bearer $ACCESS_ADMIN_TOKEN"
-              -H "Content-Type: application/json")
-  [[ -n "$body" ]] && args+=(-d "$body")
-  curl "${args[@]}" "${ACCESS_URL%/}$path"
-}
-access_client_exists() { access_api GET "/api/admin/clients/$CLIENT_ID" >/dev/null 2>&1; }
-access_upsert_client() {
-  if access_client_exists; then access_api PUT "/api/admin/clients/$CLIENT_ID" "$CLIENT_JSON" >/dev/null
-  else access_api POST "/api/admin/clients" "$CLIENT_JSON" >/dev/null; fi
-}
-access_client_secret() {   # prints the secret (rotating it only if none exists)
-  access_api POST "/api/admin/clients/$CLIENT_ID/secret" | sed -n 's/.*"client_secret" *: *"\([^"]*\)".*/\1/p'
-}
-access_issuer() { access_api GET "/.well-known/openid-configuration" | sed -n 's/.*"issuer" *: *"\([^"]*\)".*/\1/p'; }
-# ===========================================================================
+# routes is empty: the proxy route stays exposure: public and the app does
+# its own sign-in. Moving the route to exposure: login later means adding
+# "routes":["boingschema"] here (docs/ACCESS.md, "Exposure: login plus OIDC").
+CLIENT_JSON="$(printf '{"name":"Boing Schema","roles":["viewer","editor","admin"],"routes":[],"redirectUris":["%s/auth/oidc/callback"],"postLogoutRedirectUris":["%s/"],"public":false}' "$APP_URL" "$APP_URL")"
 
 if [[ $DRY_RUN == 1 ]]; then
-  echo "[dry-run] would call Access at $ACCESS_URL"
-  echo "[dry-run]   upsert client: $CLIENT_JSON"
-  echo "[dry-run]   fetch client secret for $CLIENT_ID"
-  echo "[dry-run] would apply Secret $NAMESPACE/$SECRET_NAME:"
-  cat <<YAML
-apiVersion: v1
-kind: Secret
-metadata: { name: $SECRET_NAME, namespace: $NAMESPACE }
-type: Opaque
-data:
-  client-secret: <redacted>
-YAML
+  echo "[dry-run] on $APP_SSH: make Secret $NAMESPACE/$SECRET_NAME (key client-secret) if absent"
+  echo "[dry-run] on $CS_SSH: PUT /v1/access/apps/$CLIENT_ID via deploy/cloudstack-api with"
+  echo "          $CLIENT_JSON + secretSha256"
   exit 0
 fi
 
-echo "==> registering client $CLIENT_ID at $ACCESS_URL"
-access_upsert_client
-SECRET="$(access_client_secret)"
-[[ -n "$SECRET" ]] || { echo "could not obtain a client secret from Access" >&2; exit 1; }
+echo "==> client secret $NAMESPACE/$SECRET_NAME on $APP_SSH"
+ssh -o ConnectTimeout=15 "$APP_SSH" "bash -c $(printf '%q' "set -e; K='$APP_KUBECTL'; NS='$NAMESPACE'; N='$SECRET_NAME'
+  \$K create namespace \"\$NS\" --dry-run=client -o yaml | \$K apply -f - >/dev/null
+  if ! \$K -n \"\$NS\" get secret \"\$N\" >/dev/null 2>&1; then
+    \$K -n \"\$NS\" create secret generic \"\$N\" --from-literal=client-secret=\"\$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n')\" >/dev/null
+    echo '  made the client secret (not shown)'
+  else
+    echo '  kept the existing client secret (not shown)'
+  fi")"
 
-echo "==> applying Secret $NAMESPACE/$SECRET_NAME"
-$KUBECTL -n "$NAMESPACE" create secret generic "$SECRET_NAME" \
-  --from-literal=client-secret="$SECRET" --dry-run=client -o yaml | $KUBECTL apply -f - >/dev/null
-unset SECRET
+HASH="$(ssh -o ConnectTimeout=15 "$APP_SSH" "$APP_KUBECTL -n '$NAMESPACE' get secret '$SECRET_NAME' -o jsonpath='{.data.client-secret}' | base64 -d | sha256sum | cut -d' ' -f1")"
+[[ "$HASH" =~ ^[0-9a-f]{64}$ ]] || { echo "couldn't read the client secret's hash on $APP_SSH" >&2; exit 1; }
 
-ISSUER="$(access_issuer || true)"
-cat <<EOF
+BODY="$(printf '%s' "$CLIENT_JSON" | python3 -c 'import json,sys; d=json.load(sys.stdin); d["secretSha256"]=sys.argv[1]; print(json.dumps(d))' "$HASH")"
 
-Done. Client:   $CLIENT_ID  (roles: ${ROLES[*]})
-Redirect URI:   $REDIRECT_URI
-Secret:         $NAMESPACE/$SECRET_NAME (key client-secret)
-Issuer:         ${ISSUER:-<unknown; see the Access console>}
-Next: put the issuer in k8s/overlays/hitorro/web-oidc-patch.yaml (OIDC_ISSUER),
-grant users a role in Access, then:  OVERLAY=hitorro scripts/deploy_mp2.sh
-EOF
+echo "==> registering OIDC client $CLIENT_ID with cloud-stack on $CS_SSH"
+OUT="$(printf '%s' "$BODY" | ssh -o ConnectTimeout=15 "$CS_SSH" "bash -c $(printf '%q' "$CS_KUBECTL -n '$CS_NAMESPACE' exec -i deploy/cloudstack-api -c api -- sh -c 'curl -sS -o /tmp/oidc-app.json -w \"%{http_code}\" -X PUT -H \"Authorization: Bearer \$API_BEARER_TOKEN\" -H \"Content-Type: application/json\" --data-binary @- http://127.0.0.1:8080/v1/access/apps/$CLIENT_ID; echo; head -c 400 /tmp/oidc-app.json; rm -f /tmp/oidc-app.json'")")"
+case "$(printf '%s' "$OUT" | head -1)" in
+  200) ;;
+  *) echo "registering $CLIENT_ID failed: $OUT" >&2; exit 1 ;;
+esac
+
+cat <<DONE
+
+Done. Client:   $CLIENT_ID  (roles viewer, editor, admin)
+Redirect URI:   $APP_URL/auth/oidc/callback
+Secret:         $NAMESPACE/$SECRET_NAME on $APP_SSH (key client-secret, not shown)
+Next: grant people a role for Boing Schema in Access, then
+      OVERLAY=hitorro scripts/deploy_mp2.sh
+DONE

@@ -1,5 +1,6 @@
 # Strategic-merge patch for the web Deployment: OIDC env + mounted secret.
-# OIDC_ISSUER is the issuer URL printed by scripts/register-access-app.sh.
+# The issuer is the site's login service; the client and the Secret
+# boingschema-oidc are made by scripts/register-access-app.sh.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -7,10 +8,19 @@ metadata:
 spec:
   template:
     spec:
+      # Server-to-server OIDC calls (discovery, token, JWKS, userinfo) go to
+      # the login service on the LAN: auth.hitorro.com resolves to its host
+      # (mp2) inside the pod, and OIDC_BACKCHANNEL_URL names its HTTPS port
+      # there (mp2's 443 is another ingress). The wildcard certificate
+      # verifies either way. Browsers still use https://auth.hitorro.com.
+      hostAliases:
+        - ip: "192.168.1.219"
+          hostnames: ["auth.hitorro.com"]
       containers:
         - name: web
           env:
-            - { name: OIDC_ISSUER,      value: "https://auth.hitorro.com" }   # <- issuer; adjust to the Access console's issuer URL
+            - { name: OIDC_ISSUER,      value: "https://auth.hitorro.com" }
+            - { name: OIDC_BACKCHANNEL_URL, value: "https://auth.hitorro.com:8443" }
             - { name: OIDC_CLIENT_ID,   value: "boingschema" }
             - { name: OIDC_CLIENT_SECRET_FILE, value: "/var/run/oidc/client-secret" }
             - { name: OIDC_REDIRECT_URI, value: "https://boingschema.hitorro.com/auth/oidc/callback" }

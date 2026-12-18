@@ -51,18 +51,20 @@ The `hitorro` overlay (mp2 + OIDC) signs users in through the site's
 Access console. Cutover, after review:
 
 ```
-ACCESS_URL=https://<access-console> ACCESS_ADMIN_TOKEN=... \
-  KUBECTL="microk8s kubectl" scripts/register-access-app.sh   # client + Secret boingschema-oidc
-# put the printed issuer in k8s/overlays/hitorro/web-oidc-patch.yaml (OIDC_ISSUER)
+scripts/register-access-app.sh --dry-run   # what it will do
+scripts/register-access-app.sh             # Secret boingschema-oidc on mp2 + client in Access
 OVERLAY=hitorro scripts/deploy_mp2.sh
 ```
+
+The overlay points `auth.hitorro.com` at mp2 inside the pod (`hostAliases`)
+and sets `OIDC_BACKCHANNEL_URL=https://auth.hitorro.com:8443`, the login
+service's LAN port there, for the server-to-server calls.
 
 Grant users `viewer`/`editor`/`admin` in Access. The proxy route stays
 `exposure: public`: the app does its own sign-in. Password login is off in
 this overlay; add `LOCAL_LOGIN=true` to the patch for break-glass access.
 Rollback: `OVERLAY=mp2 scripts/deploy_mp2.sh` (local accounts again; no
-data changes). The Access API calls in the register script are marked
-ASSUMED and must be diffed against Procure's script before the live run.
+data changes).
 
 ## One-time cutover from docker compose
 
