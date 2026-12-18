@@ -15,8 +15,15 @@
 # optional — the vendored JS is small and could live in the image — but
 # mounting it makes scripts/setup_vendor.sh re-runnable from outside.
 #
-# gravel-server expects its build context at ../gravel relative to this
-# file. Adjust GRAVEL_REPO_DIR in .env if the sibling layout differs.
+# gravel is OPTIONAL and off by default: its source (a Rust graph engine)
+# is not published with this repository, so a plain clone could not build
+# it. `docker compose up --build` starts only web; the graph explorer
+# routes (/api/gravel/*) answer 502 and /api/health?deep=1 reports
+# gravel: false. To run it, check gravel out next to this repo (or set
+# GRAVEL_REPO_DIR in .env) and add the profile:
+#   docker compose --profile gravel up --build
+# Newer Docker (buildx bake) may also need --allow=fs.read=<that dir> because
+# the build context is outside this directory.
 
 services:
 
@@ -54,6 +61,8 @@ services:
     depends_on:
       gravel:
         condition: service_healthy
+        # Only when the gravel profile is enabled (see the header).
+        required: false
     volumes:
       # Bind the host's avahi UNIX socket so libnss-mdns inside the container
       # can resolve *.local hostnames (Ollama on spark.local etc.). The host
@@ -72,6 +81,7 @@ services:
       start_period: 10s
 
   gravel:
+    profiles: ["gravel"]
     build:
       context: ${GRAVEL_REPO_DIR:-../gravel}
       dockerfile: Dockerfile

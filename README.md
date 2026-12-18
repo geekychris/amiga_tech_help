@@ -278,6 +278,24 @@ Useful endpoints (all GET unless noted):
 - `/api/llm/health` — verifies the configured Ollama is reachable
 - `/docs` — FastAPI's interactive Swagger UI
 
+### With Docker
+
+```bash
+cp .env.example .env          # set BOINGTRACE_ADMIN_PASSWORD, DATA_DIR, OLLAMA_URL
+docker compose up --build -d  # builds and starts the web service
+docker compose run --rm setup # first run only: KiCad sources, corpus, indexes
+```
+
+The compose file uses host networking (Linux; on Docker Desktop for macOS,
+enable host networking in its settings or run uvicorn directly as above).
+
+The optional **gravel** graph engine (`/api/gravel/*`, the graph explorer)
+is not published with this repository, so it is off by default: without it
+those routes answer 502 and `/api/health?deep=1` reports `gravel: false`;
+everything else works. If you have the gravel source checked out next to
+this repo (or at `GRAVEL_REPO_DIR`), enable it with
+`docker compose --profile gravel up --build`.
+
 ---
 
 ## Configuration
