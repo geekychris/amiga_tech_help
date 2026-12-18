@@ -1,0 +1,24 @@
+# Strategic-merge patch for the web Deployment: OIDC env + mounted secret.
+# OIDC_ISSUER is the issuer URL printed by scripts/register-access-app.sh.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: amiga-knowledge
+spec:
+  template:
+    spec:
+      containers:
+        - name: web
+          env:
+            - { name: OIDC_ISSUER,      value: "https://auth.hitorro.com" }   # <- issuer; adjust to the Access console's issuer URL
+            - { name: OIDC_CLIENT_ID,   value: "boingschema" }
+            - { name: OIDC_CLIENT_SECRET_FILE, value: "/var/run/oidc/client-secret" }
+            - { name: OIDC_REDIRECT_URI, value: "https://boingschema.hitorro.com/auth/oidc/callback" }
+            - { name: OIDC_ROLE_CLAIM,  value: "roles" }
+            - { name: OIDC_ADMIN_ROLES, value: "admin" }
+            - { name: OIDC_USER_ROLES,  value: "viewer,editor,admin" }
+          volumeMounts:
+            - { name: oidc, mountPath: /var/run/oidc, readOnly: true }
+      volumes:
+        - name: oidc
+          secret: { secretName: boingschema-oidc }

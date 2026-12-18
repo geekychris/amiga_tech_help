@@ -17,12 +17,13 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
+import os
 import sqlite3
 import time
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response, Form, Depends, Cookie, UploadFile, File
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import RedirectResponse, JSONResponse, FileResponse
+from fastapi.responses import RedirectResponse, JSONResponse, FileResponse, HTMLResponse
 from pydantic import BaseModel
 import time as _time
 
@@ -30,6 +31,7 @@ from .db import connect, connect_auth, DB_PATH
 from .advise import advise
 from . import annotations as anno
 from . import auth as auth_mod
+from . import oidc as oidc_mod
 from . import llm as llm_mod
 from . import llm_log as llm_log_mod
 from . import feedback as feedback_mod
@@ -74,6 +76,7 @@ except Exception as e:
 # requires the user to be logged in.
 PUBLIC_PATH_PREFIXES = (
     "/api/auth/",
+    "/auth/oidc/",           # OIDC login + callback (no session yet)
     "/api/advise/feedback",  # anonymous votes are deliberately allowed
     "/api/health",           # docker healthcheck + scripts/stack.sh
     "/viewer/login.html",
@@ -174,6 +177,8 @@ async def auth_and_audit_middleware(request: Request, call_next):
 
 @app.post("/api/auth/login")
 def auth_login(response: Response, username: str = Form(...), password: str = Form(...)):
+    if not auth_mod.local_login_enabled():
+        raise HTTPException(403, "password login is disabled; use single sign-on")
     user = auth_mod.get_user_by_username(username)
     if not user or not auth_mod.verify_password(password, user["password_hash"]):
         raise HTTPException(401, "invalid username or password")
@@ -191,7 +196,8 @@ def auth_login(response: Response, username: str = Form(...), password: str = Fo
     cookie = auth_mod.make_cookie(user["id"], exp)
     response.set_cookie(auth_mod.COOKIE_NAME, cookie,
                         max_age=auth_mod.COOKIE_MAX_AGE,
-                        httponly=True, samesite="lax")
+                        httponly=True, samesite="lax",
+                        secure=_cookie_secure())
     return {
         "ok": True,
         "user": {
@@ -200,6 +206,105 @@ def auth_login(response: Response, username: str = Form(...), password: str = Fo
             "must_change_password": user["must_change_password"],
         },
     }
+
+
+def _cookie_secure() -> bool:
+    """Mark cookies Secure when the app is served over https (known from
+    OIDC_REDIRECT_URI); plain-http standalone installs keep working."""
+    return os.environ.get("OIDC_REDIRECT_URI", "").lower().startswith("https://")
+
+
+def _oidc_redirect_uri(request: Request) -> str:
+    cfg = oidc_mod.config()
+    if cfg and cfg["redirect_uri"]:
+        return cfg["redirect_uri"]
+    return str(request.base_url).rstrip("/") + "/auth/oidc/callback"
+
+
+def _denied_page(title: str, message: str, status: int) -> HTMLResponse:
+    from html import escape
+    body = (f"<!doctype html><meta charset=utf-8><title>{escape(title)}</title>"
+            "<body style='font:15px system-ui;background:#0e0e14;color:#ddd;"
+            "display:flex;justify-content:center;padding-top:15vh'>"
+            "<div style='max-width:460px'>"
+            f"<h1 style='color:#f88'>{escape(title)}</h1><p>{escape(message)}</p>"
+            "<p><a style='color:#9df' href='/viewer/login.html'>Back to sign-in</a></p>"
+            "</div></body>")
+    return HTMLResponse(body, status_code=status)
+
+
+@app.get("/api/auth/config")
+def auth_config():
+    return {"oidc": auth_mod.oidc_enabled(),
+            "local_login": auth_mod.local_login_enabled()}
+
+
+@app.get("/auth/oidc/login")
+def oidc_login(request: Request, next: str = "/"):
+    if not auth_mod.oidc_enabled():
+        raise HTTPException(404, "not found")
+    try:
+        url, state_cookie = oidc_mod.build_authorize_redirect(
+            _oidc_redirect_uri(request), next)
+    except oidc_mod.OIDCError as e:
+        return _denied_page("Sign-in unavailable", str(e), e.status)
+    resp = RedirectResponse(url, status_code=302)
+    resp.set_cookie(oidc_mod.STATE_COOKIE, state_cookie, max_age=oidc_mod.STATE_TTL,
+                    httponly=True, samesite="lax", secure=_cookie_secure(),
+                    path="/auth/oidc/")
+    return resp
+
+
+@app.get("/auth/oidc/callback")
+def oidc_callback(request: Request, code: str = "", state: str = "",
+                  error: str = "", error_description: str = ""):
+    if not auth_mod.oidc_enabled():
+        raise HTTPException(404, "not found")
+    ip = request.client.host if request.client else None
+
+    def audit(status, user, extra):
+        auth_mod.write_audit(user["id"] if user else None,
+                             user["username"] if user else None, ip, "GET",
+                             "/auth/oidc/callback", status, 0, None, extra)
+
+    def fail(title, msg, status):
+        r = _denied_page(title, msg, status)
+        r.delete_cookie(oidc_mod.STATE_COOKIE, path="/auth/oidc/")
+        return r
+
+    if error:
+        return fail("Sign-in failed", "The identity provider reported an error.", 400)
+    state_cookie = request.cookies.get(oidc_mod.STATE_COOKIE)
+    try:
+        ident = oidc_mod.complete_login(code, state, state_cookie)
+    except oidc_mod.OIDCError as e:
+        return fail("Sign-in failed", str(e), e.status)
+    extra = {"issuer": ident["issuer"], "sub": ident["sub"],
+             "preferred_username": ident["preferred_username"],
+             "email": ident["email"], "roles": ident["roles"]}
+    existing = auth_mod.get_user_by_oidc(ident["issuer"], ident["sub"])
+    if not ident["allowed"] or (existing and not existing.get("is_active")):
+        if existing:
+            # Revoked: kill any live cookies for this profile.
+            auth_mod.rotate_session_secret(existing["id"])
+        audit(403, existing, {**extra, "event": "oidc_refused"})
+        return fail("Access not granted",
+                    "Your account signed in, but it has no role for this app. "
+                    "Ask an administrator to grant you the viewer, editor or "
+                    "admin role.", 403)
+    user = auth_mod.upsert_oidc_user(
+        ident["issuer"], ident["sub"], ident["preferred_username"],
+        ident["email"], ident["name"], ident["is_admin"])
+    exp = int(_time.time()) + auth_mod.COOKIE_MAX_AGE
+    cookie = auth_mod.make_cookie(user["id"], exp)
+    if not cookie:
+        return fail("Sign-in failed", "Could not start a session.", 500)
+    audit(302, user, {**extra, "event": "oidc_login"})
+    resp = RedirectResponse(ident["next"], status_code=302)
+    resp.set_cookie(auth_mod.COOKIE_NAME, cookie, max_age=auth_mod.COOKIE_MAX_AGE,
+                    httponly=True, samesite="lax", secure=_cookie_secure())
+    resp.delete_cookie(oidc_mod.STATE_COOKIE, path="/auth/oidc/")
+    return resp
 
 
 @app.post("/api/auth/logout")
@@ -217,6 +322,8 @@ def auth_whoami(request: Request):
         "id": u["id"], "username": u["username"],
         "display_name": u["display_name"], "is_admin": u["is_admin"],
         "must_change_password": u["must_change_password"],
+        "email": u.get("email") or "",
+        "auth_source": "oidc" if u.get("oidc_sub") else "local",
     }}
 
 
@@ -230,6 +337,9 @@ def auth_change_password(request: Request, response: Response,
                          body: ChangePasswordBody):
     u = require_user(request)
     full = auth_mod.get_user_by_username(u["username"])
+    if full.get("oidc_sub") or full["password_hash"] == "!":
+        raise HTTPException(400, "this account signs in through single sign-on; "
+                                 "it has no local password")
     if not auth_mod.verify_password(body.current_password, full["password_hash"]):
         raise HTTPException(401, "current password incorrect")
     auth_mod.set_password(u["id"], body.new_password)
@@ -243,7 +353,8 @@ def auth_change_password(request: Request, response: Response,
     if cookie:
         response.set_cookie(auth_mod.COOKIE_NAME, cookie,
                             max_age=auth_mod.COOKIE_MAX_AGE,
-                            httponly=True, samesite="lax")
+                            httponly=True, samesite="lax",
+                            secure=_cookie_secure())
     return {"ok": True}
 
 
@@ -989,7 +1100,7 @@ def issues(
 def llm_health() -> dict:
     """Probe the configured Ollama backend; report config + reachability.
 
-    Lets the UI surface "spark.hitorro.local · nemotron · OK" so the user
+    Lets the UI surface "spark.local · nemotron · OK" so the user
     can verify which model is actually in use without reading server logs.
     """
     import json as _json
@@ -1924,7 +2035,8 @@ def get_pdf(filename: str):
 
 app.mount("/viewer", StaticFiles(directory=ROOT / "viewer", html=True), name="viewer")
 app.mount("/kicad",  StaticFiles(directory=ROOT / "kicad"),  name="kicad")
-app.mount("/raw",    StaticFiles(directory=ROOT / "raw"),    name="raw")
+if (ROOT / "raw").is_dir():   # absent on a fresh checkout / test run
+    app.mount("/raw", StaticFiles(directory=ROOT / "raw"), name="raw")
 
 
 @app.get("/")

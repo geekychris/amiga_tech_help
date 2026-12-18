@@ -186,7 +186,7 @@ ollama pull nemotron                # optional — much higher quality (~42 GB Q
 
 The Python side talks to Ollama via plain HTTP. By default we hit
 `http://127.0.0.1:11434`; override via `OLLAMA_URL` if Ollama runs on
-another host (e.g. `OLLAMA_URL=http://spark.hitorro.local:11434`).
+another host (e.g. `OLLAMA_URL=http://spark.local:11434`).
 
 ### 4. Vendor KiCanvas
 
@@ -282,13 +282,76 @@ Everything is read from environment variables:
 To use a remote Ollama (e.g. a workstation on the LAN):
 
 ```bash
-OLLAMA_URL=http://spark.hitorro.local:11434 \
+OLLAMA_URL=http://spark.local:11434 \
 CHAT_MODEL=nemotron:latest \
   uvicorn api.server:app --host 127.0.0.1 --port 8765
 ```
 
 `GET /api/llm/health` will then report `reachable=true` with the model
 list from that host.
+
+---
+
+## Sign-in
+
+BoingTrace is self-contained: with no extra settings it uses **local
+accounts** (bcrypt passwords, signed session cookie). Create the first
+admin by starting the server with a password of at least 8 characters:
+
+```bash
+read -rsp 'Admin password: ' BOINGTRACE_ADMIN_PASSWORD && export BOINGTRACE_ADMIN_PASSWORD
+uvicorn api.server:app --port 8765
+```
+
+This creates user `admin` (you must change the password at first login).
+The password is never generated and never logged; if no admin exists and
+the variable is unset, the server logs an error and creates nothing.
+Further accounts are added from the admin page.
+
+### Optional: single sign-on with any OpenID Connect provider
+
+Set `OIDC_ISSUER` and `OIDC_CLIENT_ID` and the login page gains a
+"Sign in with SSO" button (authorization code flow with PKCE S256, standard
+discovery). Nothing is provider-specific: Keycloak, Google, Okta, Authentik,
+etc. all work by configuration alone. Register the redirect URI
+`https://<your-host>/auth/oidc/callback` with the provider.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `OIDC_ISSUER` | – | Issuer URL (`<issuer>/.well-known/openid-configuration` must exist) |
+| `OIDC_CLIENT_ID` | – | Client id |
+| `OIDC_CLIENT_SECRET` / `OIDC_CLIENT_SECRET_FILE` | none (public client) | Client secret; the file wins |
+| `OIDC_SCOPES` | `openid profile email` | Requested scopes |
+| `OIDC_ROLE_CLAIM` | `roles` | Claim with the user's roles; dotted path allowed (`realm_access.roles`). Read from the id_token, then userinfo |
+| `OIDC_USER_ROLES` | `viewer,editor,admin` | Roles that may sign in |
+| `OIDC_ADMIN_ROLES` | `admin` | Roles that make the user an app admin |
+| `OIDC_REDIRECT_URI` | derived from the request | Set it behind a proxy; `https://` also marks cookies Secure |
+| `LOCAL_LOGIN` | off when OIDC is set | `true` keeps password login alongside SSO (break-glass) |
+
+Behaviour: first sign-in creates the local profile, matched afterwards by
+(issuer, `sub`) — never by username. Roles are re-synced on every sign-in; a
+user without a granted role gets an "Access not granted" page and no
+session. The session cookie, roles and audit log are the same as for local
+accounts and record subject, preferred_username and email. With OIDC set,
+password login is off unless `LOCAL_LOGIN=true`, and the bootstrap admin is
+not created.
+
+```bash
+# Keycloak (roles under realm_access.roles)
+OIDC_ISSUER=https://kc.example.org/realms/main OIDC_CLIENT_ID=boingschema \
+OIDC_CLIENT_SECRET_FILE=/run/secrets/oidc OIDC_ROLE_CLAIM=realm_access.roles \
+OIDC_REDIRECT_URI=https://boing.example.org/auth/oidc/callback uvicorn api.server:app
+
+# Google has no role claim: pick a claim your setup fills, or use another IdP.
+```
+
+### hitorro.com deployment (cloud-stack Access)
+
+`scripts/register-access-app.sh` registers client `boingschema` (roles
+`viewer`, `editor`, `admin`; redirect `https://boingschema.hitorro.com/auth/oidc/callback`)
+in the Access console and creates the Secret `boingschema-oidc`. The
+`k8s/overlays/hitorro` overlay sets the OIDC env for that deployment; see
+[k8s/README.md](k8s/README.md). The base manifests stay provider-neutral.
 
 ---
 

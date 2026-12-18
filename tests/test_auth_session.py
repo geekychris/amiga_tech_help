@@ -17,12 +17,21 @@ And that under normal operation, a freshly-minted cookie does still
 validate.
 """
 from __future__ import annotations
+import secrets
 import sqlite3
 import sys
 import time as _time
 from pathlib import Path
 
 import pytest
+
+from tests import _creds
+
+# Generated per run so no credential literal lives in the repo.
+TEST_PW = secrets.token_urlsafe(12)
+OLD_PW = secrets.token_urlsafe(12)
+ADMIN_PW = secrets.token_urlsafe(12)
+NEW_PW = secrets.token_urlsafe(12)
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -53,7 +62,7 @@ def auth(tmp_path, monkeypatch):
 
 
 def test_fresh_cookie_validates(auth):
-    u = auth.create_user("alice", "passw0rd")
+    u = auth.create_user("alice", TEST_PW)
     cookie = auth.make_cookie(u["id"], int(_time.time()) + 3600)
     assert cookie != ""
     assert auth.parse_cookie(cookie) == u["id"]
@@ -70,7 +79,7 @@ def test_cookie_for_unknown_user_returns_empty_string(auth):
 def test_recreated_user_with_same_id_rejects_old_cookie(auth):
     """The 2026-06-14 incident: old cookie for user_id=N must NOT
     validate after that id is recycled to a new user."""
-    u1 = auth.create_user("stefan", "passw0rd")
+    u1 = auth.create_user("stefan", TEST_PW)
     old_cookie = auth.make_cookie(u1["id"], int(_time.time()) + 3600)
     assert auth.parse_cookie(old_cookie) == u1["id"]
 
@@ -96,11 +105,11 @@ def test_recreated_user_with_same_id_rejects_old_cookie(auth):
 
 
 def test_password_change_invalidates_existing_cookies(auth):
-    u = auth.create_user("bob", "before6")
+    u = auth.create_user("bob", OLD_PW)
     old_cookie = auth.make_cookie(u["id"], int(_time.time()) + 3600)
     assert auth.parse_cookie(old_cookie) == u["id"]
 
-    auth.set_password(u["id"], "after-much-better")
+    auth.set_password(u["id"], NEW_PW)
     assert auth.parse_cookie(old_cookie) is None
     # New cookie post-change works.
     new_cookie = auth.make_cookie(u["id"], int(_time.time()) + 3600)
@@ -108,7 +117,7 @@ def test_password_change_invalidates_existing_cookies(auth):
 
 
 def test_rotate_session_secret_invalidates_existing_cookies(auth):
-    u = auth.create_user("carol", "passw0rd")
+    u = auth.create_user("carol", TEST_PW)
     old = auth.make_cookie(u["id"], int(_time.time()) + 3600)
     assert auth.parse_cookie(old) == u["id"]
     auth.rotate_session_secret(u["id"])
@@ -116,13 +125,13 @@ def test_rotate_session_secret_invalidates_existing_cookies(auth):
 
 
 def test_expired_cookie_rejected_regardless_of_signature(auth):
-    u = auth.create_user("dave", "passw0rd")
+    u = auth.create_user("dave", TEST_PW)
     expired = auth.make_cookie(u["id"], int(_time.time()) - 10)
     assert auth.parse_cookie(expired) is None
 
 
 def test_tampered_cookie_rejected(auth):
-    u = auth.create_user("eve", "passw0rd")
+    u = auth.create_user("eve", TEST_PW)
     good = auth.make_cookie(u["id"], int(_time.time()) + 3600)
     # Flip a char in the signature segment.
     uid, exp, sig = good.split(".", 2)
@@ -158,18 +167,15 @@ def test_change_password_endpoint_reissues_cookie(tmp_path, monkeypatch):
     monkeypatch.setattr(auth_mod, "_SECRET", b"")
 
     auth_mod.ensure_schema()
-    auth_mod.create_user("alice", "before6")
+    auth_mod.create_user("alice", OLD_PW)
 
     client = TestClient(srv.app, raise_server_exceptions=False)
-    r = client.post("/api/auth/login",
-                    data={"username": "alice", "password": "before6"})
+    r = _creds.login(client, "alice", OLD_PW)
     assert r.status_code == 200
     pre_cookie = client.cookies.get("bt_session")
     assert pre_cookie
 
-    r = client.post("/api/auth/change-password",
-                    json={"current_password": "before6",
-                          "new_password":     "after-much-better"})
+    r = _creds.change_password(client, OLD_PW, NEW_PW)
     assert r.status_code == 200, r.text
     # A fresh cookie should have been set in the response.
     post_cookie = client.cookies.get("bt_session")
@@ -220,3 +226,45 @@ def test_existing_users_get_backfilled_secret_on_ensure_schema(tmp_path, monkeyp
     assert "session_secret" in cols
     row = c.execute("SELECT session_secret FROM users").fetchone()
     assert row[0] and len(row[0]) > 0
+
+
+# ---- bootstrap admin + OIDC-only profiles (AMKB-1) ----------------------
+
+def test_bootstrap_requires_env_password_and_never_logs_it(auth, monkeypatch, caplog):
+    import logging
+    caplog.set_level(logging.DEBUG)
+    for k in ("OIDC_ISSUER", "OIDC_CLIENT_ID", "LOCAL_LOGIN"):
+        monkeypatch.delenv(k, raising=False)
+    # unset: nothing created, ERROR logged
+    monkeypatch.delenv("BOINGTRACE_ADMIN_PASSWORD", raising=False)
+    auth.bootstrap_admin()
+    assert auth.list_users() == []
+    assert any(r.levelno == logging.ERROR for r in caplog.records)
+    # too short
+    monkeypatch.setenv("BOINGTRACE_ADMIN_PASSWORD", ADMIN_PW[:3])
+    auth.bootstrap_admin()
+    assert auth.list_users() == []
+    # good
+    caplog.clear()
+    monkeypatch.setenv("BOINGTRACE_ADMIN_PASSWORD", ADMIN_PW)
+    auth.bootstrap_admin()
+    u = auth.get_user_by_username("admin")
+    assert u["is_admin"] == 1 and auth.verify_password(ADMIN_PW, u["password_hash"])
+    assert ADMIN_PW not in caplog.text
+    # skipped when OIDC on and LOCAL_LOGIN off
+    conn = auth.connect(); conn.execute("DELETE FROM users"); conn.commit()
+    monkeypatch.setenv("OIDC_ISSUER", "https://idp.example.test")
+    monkeypatch.setenv("OIDC_CLIENT_ID", "x")
+    auth.bootstrap_admin()
+    assert auth.list_users() == []
+    monkeypatch.setenv("LOCAL_LOGIN", "true")
+    auth.bootstrap_admin()
+    assert len(auth.list_users()) == 1
+
+
+def test_oidc_user_cannot_use_password_endpoints(auth):
+    u = auth.upsert_oidc_user("https://idp.example.test", "s1", "carol")
+    full = auth.get_user_by_username("carol")
+    assert full["password_hash"] == "!"
+    for pw in ("!", "", "anything"):
+        assert auth.verify_password(pw, full["password_hash"]) is False

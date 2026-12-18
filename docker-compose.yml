@@ -43,6 +43,8 @@ services:
       - "--port"
       - "${BIND_PORT:-8765}"
     environment:
+      # First-run admin password (min 8 chars); never generated or logged.
+      BOINGTRACE_ADMIN_PASSWORD: ${BOINGTRACE_ADMIN_PASSWORD:-}
       OLLAMA_URL:  ${OLLAMA_URL:-http://spark.local:11434}
       CHAT_MODEL:  ${CHAT_MODEL:-llama3.2:latest}
       EMBED_MODEL: ${EMBED_MODEL:-nomic-embed-text}

@@ -17,10 +17,13 @@
 #   SKIP_BUILD=1 scripts/deploy_mp2.sh               # rsync + re-apply manifests only
 #   PUSH_GRAVEL_STORE=1 scripts/deploy_mp2.sh        # also ship the local store
 #   MIGRATE_FROM_COMPOSE=1 scripts/deploy_mp2.sh     # one-time: retire compose stack
+#   OVERLAY=hitorro scripts/deploy_mp2.sh            # apply a different overlay
+#                                                    # (default mp2; see k8s/README.md)
 #
 set -euo pipefail
 
 REMOTE="${REMOTE:-chris@mp2.local}"
+OVERLAY="${OVERLAY:-mp2}"                      # k8s/overlays/<name>
 REMOTE_BASE="${REMOTE_BASE:-\$HOME/code}"      # expanded server-side
 # Must match the hostPath PVs in k8s/overlays/mp2/volumes.yaml.
 DATA_DIR="${DATA_DIR:-\$HOME/amiga-data}"      # expanded server-side
@@ -169,11 +172,11 @@ ssh "$REMOTE" "
   fi
 "
 
-echo "==> apply k8s/overlays/mp2 (tag $TAG)"
+echo "==> apply k8s/overlays/$OVERLAY (tag $TAG)"
 ssh "$REMOTE" "
   set -euo pipefail
   cd $REMOTE_BASE/amiga_knowledge
-  $KUBECTL kustomize k8s/overlays/mp2 \
+  $KUBECTL kustomize k8s/overlays/$OVERLAY \
     | sed -E 's#($REGISTRY/[a-z-]+):latest#\\1:$TAG#' \
     | $KUBECTL apply -f -
   $KUBECTL -n boingtrace rollout status deploy/gravel          --timeout=180s

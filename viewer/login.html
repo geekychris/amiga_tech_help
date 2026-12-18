@@ -112,6 +112,11 @@
 
   <div class="err" id="err"></div>
 
+  <div id="sso" style="display:none;margin-bottom:16px">
+    <a id="sso-link" class="cta" style="display:block;text-align:center;background:#234;color:#9df;padding:10px;border-radius:6px;text-decoration:none;border:1px solid #345;font-weight:600"
+       href="/auth/oidc/login">Sign in with SSO</a>
+  </div>
+
   <form id="login-form" autocomplete="on">
     <label>Username
       <input type="text" id="username" name="username" autocomplete="username" autofocus required>
@@ -190,6 +195,28 @@ Thanks!
   );
   document.getElementById('request-link').href =
     `mailto:chris@hitorro.com?subject=${subject}&body=${body}`;
+
+  // ---- sign-in options: SSO button and/or password form, per server config
+  (async () => {
+    const q = new URL(location.href).searchParams;
+    const e = q.get('error');
+    if (e) { errEl0().textContent = e; errEl0().style.display = 'block'; }
+    try {
+      const cfg = await (await fetch('/api/auth/config')).json();
+      if (cfg.oidc) {
+        document.getElementById('sso').style.display = 'block';
+        const nx = q.get('next');
+        if (nx) document.getElementById('sso-link').href =
+          '/auth/oidc/login?next=' + encodeURIComponent(nx);
+      }
+      if (!cfg.local_login) {
+        document.getElementById('login-form').style.display = 'none';
+        document.querySelector('.divider').style.display = 'none';
+        document.querySelector('.request').style.display = 'none';
+      }
+    } catch (_) { /* older server: keep the password form */ }
+  })();
+  function errEl0() { return document.getElementById('err'); }
 
   // ---- state machine: single submit handler, current mode decides path
   //

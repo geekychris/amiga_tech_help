@@ -1,0 +1,18 @@
+# hitorro.com deployment: the mp2 overlay plus OIDC sign-in against the
+# site's shared login. The base stays provider-neutral; everything
+# site-specific is in web-oidc-patch.yaml.
+#
+# Prerequisite (once): scripts/register-access-app.sh creates the client
+# and the Secret `boingschema-oidc` (key client-secret) in namespace boingtrace.
+#
+# Apply:    OVERLAY=hitorro scripts/deploy_mp2.sh
+# Roll back: OVERLAY=mp2 scripts/deploy_mp2.sh   (local accounts again)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../mp2
+
+patches:
+  - path: web-oidc-patch.yaml
+    target: { kind: Deployment, name: amiga-knowledge }

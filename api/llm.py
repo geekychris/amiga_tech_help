@@ -1,7 +1,7 @@
 """Thin Ollama client.
 
 Both `chat` (for the advisor) and `embed` go through here. Configurable via
-env so we can later swap in spark.hitorro.com / external endpoints without
+env so we can later swap in a remote / external endpoint without
 touching the advise logic.
 """
 from __future__ import annotations
