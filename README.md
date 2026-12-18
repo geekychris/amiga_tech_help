@@ -6,9 +6,11 @@ A4000T, CD32).
 
 The application combines three things:
 
-1. **A crawled & extracted corpus** of community hardware repair knowledge
-   (currently the long-running [Hertell wordpress](https://wordpress.hertell.nu)
-   plus AmigaWiki schematic PDFs).
+1. **A crawled & extracted corpus** of community hardware repair knowledge:
+   YouTube repair-video transcripts, English Amiga Board threads, the
+   long-running [Hertell wordpress](https://wordpress.hertell.nu), plus
+   AmigaWiki schematic PDFs and amigapcb.org traced layouts as ground
+   truth (13,100 sections on the live instance).
 2. **A static-asset board explorer** that renders open-source KiCad
    recreations of Amiga mainboards. KiCad-6+ boards render interactively
    via [KiCanvas](https://kicanvas.org); KiCad-5 legacy files render as
@@ -22,7 +24,17 @@ The application combines three things:
 Every refdes pill, chip name, and check button in the UI deep-links to the
 exact location on the PCB and to the right page of the schematic.
 
-![placeholder for a screenshot]
+![Ask AI on the Amiga 2000 board: a diagnosis, cited checks and jump pills next to the interactive PCB](docs/screenshots/02-ask-ai.jpg)
+
+**[Take the screenshot tour →](docs/tour.md)**: the LLM advisor, keyword
+and semantic search, the crawled knowledge base and its graph, and the
+schematics and boards converted from KiCad 5, NetScope and PDF.
+
+| | |
+|---|---|
+| [![Boards](docs/screenshots/01-boards.jpg)](docs/tour.md#board-explorer) **Board explorer** | [![Search](docs/screenshots/04-search-keyword-facets.jpg)](docs/tour.md#search-keyword-with-facets-and-semantic) **Search with facets** |
+| [![Knowledge graph](docs/screenshots/08-knowledge-graph.jpg)](docs/tour.md#the-crawled-knowledge-base) **Crawled knowledge graph** | [![Converted ReAmiga 3000](docs/screenshots/05-converted-reamiga3000.jpg)](docs/tour.md#converted-schematics-and-boards) **Converted KiCad 5 board** |
+| [![Schematic](docs/screenshots/07-schematic-paula.jpg)](docs/tour.md#converted-schematics-and-boards) **Schematic jump (Paula = U200)** | [![NetScope](docs/screenshots/06-netscope-a4000.jpg)](docs/tour.md#converted-schematics-and-boards) **NetScope A4000 layout** |
 
 ---
 
@@ -510,6 +522,8 @@ The three E2E tests require Ollama + `llama3.2` to be available.
 
 ## Further reading
 
+- [`docs/tour.md`](docs/tour.md) — screenshot tour of the app.
+- [`docs/README.md`](docs/README.md) — index of the design and reference manual.
 - [`docs/01-amigapcb-and-kicanvas.md`](docs/01-amigapcb-and-kicanvas.md) —
   forensic notes on how amigapcb.org renders, why we don't clone it, and how
   KiCanvas's embedding API works.
