@@ -22,8 +22,28 @@ PATTERNS = [
 ]
 
 
+# Outside a git checkout (a release zip, or the Docker image, which has no
+# .git) the source tree is walked instead, skipping environments, data and
+# vendored or generated directories that git would not track.
+SKIP_DIRS = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache",
+             "raw", "processed", "logs", "vendor"}
+
+
+def _files():
+    try:
+        return subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True,
+                                       stderr=subprocess.DEVNULL).split()
+    except (OSError, subprocess.CalledProcessError):
+        out = []
+        for p in ROOT.rglob("*"):
+            rel = p.relative_to(ROOT)
+            if p.is_file() and not SKIP_DIRS.intersection(rel.parts[:-1]):
+                out.append(str(rel))
+        return out
+
+
 def _scan():
-    files = subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True).split()
+    files = _files()
     hits = []
     for f in files:
         p = ROOT / f
