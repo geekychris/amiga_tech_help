@@ -16,11 +16,12 @@
 # mounting it makes scripts/setup_vendor.sh re-runnable from outside.
 #
 # gravel is OPTIONAL and off by default: its source (a Rust graph engine)
-# is not published with this repository, so a plain clone could not build
-# it. `docker compose up --build` starts only web; the graph explorer
-# routes (/api/gravel/*) answer 502 and /api/health?deep=1 reports
-# gravel: false. To run it, check gravel out next to this repo (or set
-# GRAVEL_REPO_DIR in .env) and add the profile:
+# lives in its own repository, https://github.com/geekychris/gravel, so
+# `docker compose up --build` starts only web; the graph explorer routes
+# (/api/gravel/*) answer 502 and /api/health?deep=1 reports gravel: false.
+# To run it, clone gravel next to this repo (or set GRAVEL_REPO_DIR in .env)
+# and add the profile:
+#   git clone https://github.com/geekychris/gravel ../gravel
 #   docker compose --profile gravel up --build
 # Newer Docker (buildx bake) may also need --allow=fs.read=<that dir> because
 # the build context is outside this directory.

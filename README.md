@@ -290,11 +290,16 @@ The compose file uses host networking (Linux; on Docker Desktop for macOS,
 enable host networking in its settings or run uvicorn directly as above).
 
 The optional **gravel** graph engine (`/api/gravel/*`, the graph explorer)
-is not published with this repository, so it is off by default: without it
-those routes answer 502 and `/api/health?deep=1` reports `gravel: false`;
-everything else works. If you have the gravel source checked out next to
-this repo (or at `GRAVEL_REPO_DIR`), enable it with
-`docker compose --profile gravel up --build`.
+is off by default; without it those routes answer 502 and
+`/api/health?deep=1` reports `gravel: false`; everything else works. Its
+source is a separate repository, [geekychris/gravel](https://github.com/geekychris/gravel).
+To enable it, clone it next to this repo (or point `GRAVEL_REPO_DIR` at it)
+and add the profile:
+
+```bash
+git clone https://github.com/geekychris/gravel ../gravel
+docker compose --profile gravel up --build
+```
 
 ---
 
